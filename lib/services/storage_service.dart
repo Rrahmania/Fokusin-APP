@@ -540,7 +540,7 @@ class StorageService {
 
   static Future<String> loadApiKey() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyApiKey) ?? '';
+    return prefs.getString(_keyApiKey) ?? 'AQ.Ab8RN6IKRPaIfLV9cOSy4Q5aKQDJn9SRIJJpd_tq_GsC7amZcQ';
   }
 
   static String _todayStr() {
