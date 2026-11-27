@@ -76,10 +76,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       // 3. SIMPAN DATA KE CLOUD FIRESTORE (GUDANG DATABASE)
       // Data ini yang nanti akan muncul di menu Firestore Console
+      final userEmail = emailController.text.trim().toLowerCase();
+      final userRole = (userEmail == 'admin@fokusin.app' || userEmail.contains('admin')) ? 'admin' : 'user';
+
       await FirebaseFirestore.instance.collection('users').doc(userCredential.user!.uid).set({
         'uid': userCredential.user!.uid,
         'name': nameController.text.trim(),
         'email': emailController.text.trim(),
+        'role': userRole,
         'xp': 0, // XP awal
         'streak': 0, // Streak awal
         'created_at': FieldValue.serverTimestamp(), // Waktu pendaftaran
