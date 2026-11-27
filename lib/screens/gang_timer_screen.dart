@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:screen_lock_detector/screen_lock_detector.dart';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
 import '../services/music_service.dart';
@@ -19,7 +20,8 @@ class GangTimerScreen extends StatefulWidget {
   State<GangTimerScreen> createState() => _GangTimerScreenState();
 }
 
-class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingObserver, TickerProviderStateMixin {
+class _GangTimerScreenState extends State<GangTimerScreen>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   late int totalSeconds;
   late int remainingSeconds;
   bool isRunning = false;
@@ -40,6 +42,14 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
 
   late AnimationController _stickerController;
   final AudioPlayer _sfxPlayer = AudioPlayer();
+
+  // ============ STATE UNTUK DETEKSI SCREEN LOCK ============
+  StreamSubscription<ScreenStatus>? _screenLockSubscription;
+  bool _isScreenLocked = false;
+  bool _isCompleted = false;
+  Timer? _gracePeriodTimer;
+  DateTime? _pausedAt;
+  // =======================================================
 
   final List<Map<String, String>> stickerList = [
     {'image': 'assets/images/happy.jpeg', 'sound': 'happy.mp3'},
@@ -65,13 +75,28 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     _loadXp();
     MusicService.instance.addListener(_onMusicChanged);
 
-    // Cek apakah sebelumnya timer sudah berjalan (misal HP mati)
+    _initScreenLockDetector();
     _checkSavedTimer();
+  }
+
+  void _initScreenLockDetector() {
+    ScreenLockDetector.checkScreenStatus().then((status) {
+      _isScreenLocked = (status == ScreenStatus.locked);
+      debugPrint('[GangTimer] Initial screen locked: $_isScreenLocked');
+    });
+
+    _screenLockSubscription =
+        ScreenLockDetector.statusStream.listen((status) {
+          _isScreenLocked = (status == ScreenStatus.locked);
+          debugPrint('[GangTimer] ScreenStatus changed: $status → locked=$_isScreenLocked');
+        });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _gracePeriodTimer?.cancel();
+    _screenLockSubscription?.cancel();
     _timer?.cancel();
     _freezeTimer?.cancel();
     _stickerController.dispose();
@@ -89,19 +114,66 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     if (mounted) setState(() => userXp = xp);
   }
 
-  // --- LOGIKA BARU: ANTI HP MATI ---
+  // ==================== LIFECYCLE HANDLER (FINAL FIX) ====================
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+
+    if (state == AppLifecycleState.paused) {
+      // Simpan timestamp paused
+      _pausedAt = DateTime.now();
+      debugPrint('[GangTimer] App PAUSED at $_pausedAt');
+
+      // Batalkan grace period sebelumnya jika ada
+      _gracePeriodTimer?.cancel();
+
+      // Beri grace period 1000ms agar screen_lock_detector sempat update
+      _gracePeriodTimer = Timer(const Duration(milliseconds: 1000), () {
+        // Cek ulang setelah 1 detik
+        // Jika layar TIDAK terkunci DAN timer masih jalan → user keluar app → GAGAL
+        // Jika layar terkunci → HP sleep → timer TETAP JALAN
+        if (!_isScreenLocked && isRunning && !isFailed && !_isCompleted) {
+          debugPrint('[GangTimer] ❌ User EXITED app (screen NOT locked). FAILED!');
+          _handleExitPenalty();
+        } else if (_isScreenLocked) {
+          debugPrint('[GangTimer] ✅ HP SLEEP detected (screen locked). Timer continues.');
+        } else {
+          debugPrint('[GangTimer] Timer not running or already failed. No action.');
+        }
+      });
+    } else if (state == AppLifecycleState.resumed) {
+      // Batalkan grace period karena app sudah kembali
+      _gracePeriodTimer?.cancel();
+      debugPrint('[GangTimer] App RESUMED. Cancelled grace period.');
+
+      // Sinkronkan timer
+      if (isRunning && !isFailed && !_isCompleted) {
+        _checkSavedTimer();
+      }
+      _pausedAt = null;
+    } else if (state == AppLifecycleState.inactive) {
+      // App masih terlihat tapi tidak fokus (notifikasi, dll)
+      // Tidak perlu aksi apa-apa
+      debugPrint('[GangTimer] App INACTIVE. No action.');
+    }
+  }
+  // ==================================================================
+
   Future<void> _checkSavedTimer() async {
     final endTime = await StorageService.getTimerEndTime();
     if (endTime != null) {
       final now = DateTime.now();
       if (now.isAfter(endTime)) {
-        // Timer selesai saat HP mati
+        // Timer selesai saat HP mati / app killed
         setState(() {
           isRunning = false;
           remainingSeconds = 0;
         });
         await StorageService.clearTimer();
-        _completeGangSession();
+        if (!_isCompleted) {
+          _isCompleted = true;
+          _completeGangSession();
+        }
       } else {
         // Timer masih berjalan, hitung sisa
         final diff = endTime.difference(now).inSeconds;
@@ -114,27 +186,18 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     }
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    // JIKA APLIKASI DI-MINIMIZE/HP MATI:
-    // Kita tidak lagi memanggil _handleExitPenalty() di sini agar timer tetap jalan.
-    // Kita hanya mengecek sisa waktu saat aplikasi dibuka kembali.
-    if (state == AppLifecycleState.resumed) {
-      _checkSavedTimer();
-    }
-  }
-  // ---------------------------------
-
   void _handleExitPenalty() {
     _timer?.cancel();
     _freezeTimer?.cancel();
-    StorageService.clearTimer(); // Hapus timer jika user memaksa keluar
+    _gracePeriodTimer?.cancel();
+    StorageService.clearTimer();
+    MusicService.instance.stop();
     setState(() {
       isRunning = false;
       isFailed = true;
       isFrozen = false;
       freezeRemainingSeconds = 0;
+      _isCompleted = false;
     });
   }
 
@@ -143,15 +206,16 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
       setState(() {
         isFailed = false;
         remainingSeconds = totalSeconds;
+        _isCompleted = false;
       });
       return;
     }
 
     if (isRunning) {
-      // PAUSE TIMER
+      // PAUSE TIMER manual
       _timer?.cancel();
       _freezeTimer?.cancel();
-      await StorageService.clearTimer(); // Hapus target waktu di storage
+      await StorageService.clearTimer();
       setState(() {
         isRunning = false;
         isFrozen = false;
@@ -161,7 +225,6 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
       // START TIMER
       setState(() => isRunning = true);
 
-      // Simpan waktu target ke storage (Waktu sekarang + sisa detik)
       final endTime = DateTime.now().add(Duration(seconds: remainingSeconds));
       await StorageService.saveTimerEndTime(endTime);
 
@@ -173,24 +236,32 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) async {
       if (isFrozen) return;
+      if (!isRunning || isFailed || _isCompleted) {
+        timer.cancel();
+        return;
+      }
 
-      // Cek sisa waktu dari storage (agar akurat saat HP baru dinyalakan)
       final endTime = await StorageService.getTimerEndTime();
       if (endTime != null) {
         final diff = endTime.difference(DateTime.now()).inSeconds;
         if (diff <= 0) {
-          _timer?.cancel();
-          _completeGangSession();
+          timer.cancel();
+          if (!_isCompleted) {
+            _isCompleted = true;
+            await _completeGangSession();
+          }
         } else {
           if (mounted) setState(() => remainingSeconds = diff);
         }
       } else {
-        // Fallback jika storage gagal dibaca
         if (remainingSeconds > 0) {
           if (mounted) setState(() => remainingSeconds--);
         } else {
-          _timer?.cancel();
-          _completeGangSession();
+          timer.cancel();
+          if (!_isCompleted) {
+            _isCompleted = true;
+            await _completeGangSession();
+          }
         }
       }
     });
@@ -214,7 +285,8 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
       barrierDismissible: false,
       builder: (_) => AlertDialog(
         title: const Text('Gang Focus Selesai! 🎉'),
-        content: Text('Luar biasa! Tim ${widget.gangName} berhasil menyelesaikan sesi fokus.\n\n+$rewardXp XP untukmu.'),
+        content: Text(
+            'Luar biasa! Tim ${widget.gangName} berhasil menyelesaikan sesi fokus.\n\n+$rewardXp XP untukmu.'),
         actions: [
           TextButton(
             onPressed: () {
@@ -232,7 +304,9 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     if (userXp < amount) {
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('XP tidak cukup! Butuh $amount XP untuk $featureName.'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text('XP tidak cukup! Butuh $amount XP untuk $featureName.'),
+            backgroundColor: Colors.red),
       );
       return false;
     }
@@ -244,7 +318,9 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
 
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('-$amount XP. $featureName berhasil digunakan!'), backgroundColor: AppTheme.darkTeal),
+        SnackBar(
+            content: Text('-$amount XP. $featureName berhasil digunakan!'),
+            backgroundColor: AppTheme.darkTeal),
       );
     }
     return success;
@@ -278,7 +354,9 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
         if (mounted) {
           setState(() => isFrozen = false);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Waktu Freeze habis! Timer kembali berjalan.'), backgroundColor: Colors.blue),
+            const SnackBar(
+                content: Text('Waktu Freeze habis! Timer kembali berjalan.'),
+                backgroundColor: Colors.blue),
           );
         }
       }
@@ -295,7 +373,6 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
 
     bool success = await _payXp(costAddTime, 'Tambah Waktu (+5 Menit)');
     if (success) {
-      // Update sisa waktu dan simpan target waktu baru
       final newRemaining = remainingSeconds + (5 * 60);
       final newEndTime = DateTime.now().add(Duration(seconds: newRemaining));
       await StorageService.saveTimerEndTime(newEndTime);
@@ -311,7 +388,8 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.card,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
@@ -321,41 +399,77 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Center(child: Container(width: 45, height: 5, decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10)))),
+                  Center(
+                      child: Container(
+                          width: 45,
+                          height: 5,
+                          decoration: BoxDecoration(
+                              color: AppTheme.txtGrey.withValues(alpha: 0.4),
+                              borderRadius: BorderRadius.circular(10)))),
                   const SizedBox(height: 20),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Musik Gang', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                      Text('Musik Gang',
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.txt)),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10)),
-                        child: Text('$costGangMusic XP / Lagu', style: TextStyle(color: Colors.orange.shade800, fontSize: 12, fontWeight: FontWeight.bold)),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                            color: AppTheme.accent.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(10)),
+                        child: Text('$costGangMusic XP / Lagu',
+                            style: TextStyle(
+                                color: Colors.orange.shade800,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold)),
                       )
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text('Musik akan didengar oleh semua anggota Gang.', style: TextStyle(color: AppTheme.txtGrey, fontSize: 13)),
+                  Text('Musik akan didengar oleh semua anggota Gang.',
+                      style: TextStyle(
+                          color: AppTheme.txtGrey, fontSize: 13)),
                   const SizedBox(height: 16),
                   Expanded(
                     child: ListView.builder(
                       itemCount: MusicService.instance.playlist.length,
                       itemBuilder: (context, index) {
                         final track = MusicService.instance.playlist[index];
-                        final isCurrent = MusicService.instance.currentIndex == index;
+                        final isCurrent =
+                            MusicService.instance.currentIndex == index;
 
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: Container(
-                            width: 45, height: 45,
-                            decoration: BoxDecoration(color: track.color.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10)),
+                            width: 45,
+                            height: 45,
+                            decoration: BoxDecoration(
+                                color: track.color.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(10)),
                             child: Icon(track.icon, color: track.color),
                           ),
-                          title: Text(track.title, style: TextStyle(color: isCurrent ? AppTheme.primary : AppTheme.txt, fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal)),
-                          subtitle: Text(track.artist, style: TextStyle(color: AppTheme.txtGrey, fontSize: 12)),
+                          title: Text(track.title,
+                              style: TextStyle(
+                                  color: isCurrent
+                                      ? AppTheme.primary
+                                      : AppTheme.txt,
+                                  fontWeight: isCurrent
+                                      ? FontWeight.bold
+                                      : FontWeight.normal)),
+                          subtitle: Text(track.artist,
+                              style: TextStyle(
+                                  color: AppTheme.txtGrey, fontSize: 12)),
                           trailing: isCurrent
-                              ? Icon(Icons.graphic_eq, color: AppTheme.primary)
-                              : Text('Putar', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
+                              ? Icon(Icons.graphic_eq,
+                              color: AppTheme.primary)
+                              : Text('Putar',
+                              style: TextStyle(
+                                  color: AppTheme.primary,
+                                  fontWeight: FontWeight.bold)),
                           onTap: () async {
                             if (isCurrent) {
                               MusicService.instance.togglePlay(forcePlay: true);
@@ -364,10 +478,13 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                               return;
                             }
 
-                            bool success = await _payXp(costGangMusic, 'Memutar ${track.title}');
+                            bool success = await _payXp(
+                                costGangMusic, 'Memutar ${track.title}');
                             if (success) {
-                              MusicService.instance.selectTrack(index, forcePlay: true);
-                              MusicService.instance.playAudio(forcePlay: true);
+                              MusicService.instance
+                                  .selectTrack(index, forcePlay: true);
+                              MusicService.instance
+                                  .playAudio(forcePlay: true);
                               setModalState(() {});
                               setState(() {});
                             }
@@ -422,17 +539,21 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                 context: context,
                 builder: (_) => AlertDialog(
                   title: const Text('Keluar?'),
-                  content: const Text('Jika keluar saat timer berjalan, sesi akan hangus dan kamu tidak mendapat XP.'),
+                  content: const Text(
+                      'Jika keluar saat timer berjalan, sesi akan hangus dan kamu tidak mendapat XP.'),
                   actions: [
-                    TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Batal')),
                     TextButton(
                       onPressed: () {
                         MusicService.instance.stop();
-                        _handleExitPenalty(); // Paksa gagal jika user menekan tombol keluar
+                        _handleExitPenalty();
                         Navigator.pop(context);
                         Navigator.pop(context);
                       },
-                      child: const Text('Keluar', style: TextStyle(color: Colors.red)),
+                      child: const Text('Keluar',
+                          style: TextStyle(color: Colors.red)),
                     ),
                   ],
                 ),
@@ -446,9 +567,12 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
         actions: [
           IconButton(
             icon: Icon(
-                MusicService.instance.isPlaying ? Icons.music_note : Icons.music_off,
-                color: MusicService.instance.isPlaying ? AppTheme.primary : AppTheme.txt
-            ),
+                MusicService.instance.isPlaying
+                    ? Icons.music_note
+                    : Icons.music_off,
+                color: MusicService.instance.isPlaying
+                    ? AppTheme.primary
+                    : AppTheme.txt),
             onPressed: _openGangMusic,
             tooltip: 'Putar Musik Gang',
           ),
@@ -459,14 +583,16 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                 children: [
                   const Icon(Icons.star, color: Colors.amber, size: 20),
                   const SizedBox(width: 4),
-                  Text('$userXp XP', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                  Text('$userXp XP',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.txt)),
                 ],
               ),
             ),
           )
         ],
       ),
-      // BUNGKUS DENGAN LAYOUT BUILDER & SCROLL VIEW AGAR ANTI OVERFLOW
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -474,18 +600,25 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
               children: [
                 SingleChildScrollView(
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    constraints:
+                    BoxConstraints(minHeight: constraints.maxHeight),
                     child: IntrinsicHeight(
                       child: Column(
                         children: [
                           const SizedBox(height: 30),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),
-                            child: Text('Sesi Gang (${widget.durationMinutes} Menit)', style: TextStyle(color: Colors.orange.shade800, fontWeight: FontWeight.bold)),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 8),
+                            decoration: BoxDecoration(
+                                color: AppTheme.accent.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(20)),
+                            child: Text(
+                                'Sesi Gang (${widget.durationMinutes} Menit)',
+                                style: TextStyle(
+                                    color: Colors.orange.shade800,
+                                    fontWeight: FontWeight.bold)),
                           ),
                           const Spacer(),
-
                           Stack(
                             alignment: Alignment.center,
                             children: [
@@ -496,7 +629,11 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                   value: remainingSeconds / totalSeconds,
                                   strokeWidth: 12,
                                   backgroundColor: AppTheme.border,
-                                  color: isFailed ? Colors.red : (isFrozen ? Colors.blue : AppTheme.primary),
+                                  color: isFailed
+                                      ? Colors.red
+                                      : (isFrozen
+                                      ? Colors.blue
+                                      : AppTheme.primary),
                                 ),
                               ),
                               Column(
@@ -507,7 +644,10 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                       fit: BoxFit.scaleDown,
                                       child: Text(
                                         _formatTime(remainingSeconds),
-                                        style: TextStyle(fontSize: 60, fontWeight: FontWeight.bold, color: AppTheme.txt),
+                                        style: TextStyle(
+                                            fontSize: 60,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppTheme.txt),
                                       ),
                                     ),
                                   ),
@@ -517,33 +657,44 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                         ? 'GAGAL'
                                         : (isFrozen
                                         ? 'FROZEN ❄️ ($freezeRemainingSeconds s)'
-                                        : (isRunning ? 'FOCUSING...' : 'SIAP')),
+                                        : (isRunning
+                                        ? 'FOCUSING...'
+                                        : 'SIAP')),
                                     style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         letterSpacing: 2,
-                                        color: isFailed ? Colors.red : (isFrozen ? Colors.blue : AppTheme.primary)
-                                    ),
+                                        color: isFailed
+                                            ? Colors.red
+                                            : (isFrozen
+                                            ? Colors.blue
+                                            : AppTheme.primary)),
                                   ),
                                 ],
                               )
                             ],
                           ),
                           const Spacer(),
-
                           if (isFailed)
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 24),
+                              padding:
+                              const EdgeInsets.symmetric(horizontal: 24),
                               child: Column(
                                 children: [
-                                  const Text('Kamu keluar dari aplikasi! Sesi dibatalkan.', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                                  const Text(
+                                      'Kamu keluar dari aplikasi! Sesi dibatalkan.',
+                                      style: TextStyle(
+                                          color: Colors.red,
+                                          fontWeight: FontWeight.bold)),
                                   const SizedBox(height: 16),
                                   SizedBox(
                                     width: double.infinity,
                                     height: 56,
                                     child: ElevatedButton(
                                       onPressed: _toggleTimer,
-                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                                      child: const Text('ULANGI SESI (RESET)'),
+                                      style: ElevatedButton.styleFrom(
+                                          backgroundColor: Colors.red),
+                                      child:
+                                      const Text('ULANGI SESI (RESET)'),
                                     ),
                                   ),
                                 ],
@@ -557,7 +708,8 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                   icon: Icons.ac_unit,
                                   label: isFrozen ? 'Unfreeze' : 'Freeze\n(20s)',
                                   color: isFrozen ? Colors.blue : AppTheme.card,
-                                  iconColor: isFrozen ? Colors.white : Colors.blue,
+                                  iconColor:
+                                  isFrozen ? Colors.white : Colors.blue,
                                   onTap: _toggleFreeze,
                                 ),
                                 const SizedBox(width: 24),
@@ -569,9 +721,19 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                     decoration: BoxDecoration(
                                       color: AppTheme.primary,
                                       shape: BoxShape.circle,
-                                      boxShadow: [BoxShadow(color: AppTheme.primary.withValues(alpha: 0.4), blurRadius: 15)],
+                                      boxShadow: [
+                                        BoxShadow(
+                                            color: AppTheme.primary
+                                                .withValues(alpha: 0.4),
+                                            blurRadius: 15)
+                                      ],
                                     ),
-                                    child: Icon(isRunning ? Icons.pause : Icons.play_arrow, size: 40, color: Colors.white),
+                                    child: Icon(
+                                        isRunning
+                                            ? Icons.pause
+                                            : Icons.play_arrow,
+                                        size: 40,
+                                        color: Colors.white),
                                   ),
                                 ),
                                 const SizedBox(width: 24),
@@ -584,65 +746,92 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                 ),
                               ],
                             ),
-
-                          if (MusicService.instance.isPlaying || MusicService.instance.currentPosition > Duration.zero)
+                          if (MusicService.instance.isPlaying ||
+                              MusicService.instance.currentPosition >
+                                  Duration.zero)
                             Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              margin: const EdgeInsets.symmetric(
+                                  horizontal: 24, vertical: 16),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 12),
                               decoration: BoxDecoration(
                                 color: AppTheme.primary.withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+                                border: Border.all(
+                                    color: AppTheme.primary
+                                        .withValues(alpha: 0.3)),
                               ),
                               child: Row(
                                 children: [
-                                  Icon(MusicService.instance.current.icon, color: AppTheme.primary, size: 28),
+                                  Icon(MusicService.instance.current.icon,
+                                      color: AppTheme.primary, size: 28),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                      CrossAxisAlignment.start,
                                       children: [
-                                        Text(MusicService.instance.current.title, style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.txt), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                        Text('Didengar oleh semua anggota', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                                        Text(
+                                            MusicService.instance.current.title,
+                                            style: TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                color: AppTheme.txt),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis),
+                                        Text('Didengar oleh semua anggota',
+                                            style: TextStyle(
+                                                fontSize: 10,
+                                                color: AppTheme.txtGrey)),
                                       ],
                                     ),
                                   ),
                                   IconButton(
                                     onPressed: () {
-                                      MusicService.instance.togglePlay(forcePlay: true);
-                                      setState((){});
+                                      MusicService.instance
+                                          .togglePlay(forcePlay: true);
+                                      setState(() {});
                                     },
-                                    icon: Icon(MusicService.instance.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill, color: AppTheme.primary, size: 32),
+                                    icon: Icon(
+                                        MusicService.instance.isPlaying
+                                            ? Icons.pause_circle_filled
+                                            : Icons.play_circle_fill,
+                                        color: AppTheme.primary,
+                                        size: 32),
                                   )
                                 ],
                               ),
                             ),
-
                           const SizedBox(height: 10),
-
                           if (!isFailed)
                             Container(
                               padding: const EdgeInsets.symmetric(vertical: 16),
                               color: AppTheme.card,
                               child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                mainAxisAlignment:
+                                MainAxisAlignment.spaceEvenly,
                                 children: stickerList.map((sticker) {
                                   return GestureDetector(
-                                    onTap: () => _sendSticker(sticker['image']!, sticker['sound']!),
+                                    onTap: () => _sendSticker(
+                                        sticker['image']!, sticker['sound']!),
                                     child: Container(
                                       width: 55,
                                       height: 55,
                                       decoration: BoxDecoration(
                                           color: AppTheme.bg,
                                           shape: BoxShape.circle,
-                                          border: Border.all(color: AppTheme.border, width: 1.5)
-                                      ),
+                                          border: Border.all(
+                                              color: AppTheme.border,
+                                              width: 1.5)),
                                       child: ClipOval(
                                         child: Image.asset(
                                           sticker['image']!,
                                           fit: BoxFit.cover,
-                                          errorBuilder: (context, error, stackTrace) {
-                                            return const Center(child: Icon(Icons.broken_image, size: 24, color: Colors.grey));
+                                          errorBuilder:
+                                              (context, error, stackTrace) {
+                                            return const Center(
+                                                child: Icon(Icons.broken_image,
+                                                    size: 24,
+                                                    color: Colors.grey));
                                           },
                                         ),
                                       ),
@@ -657,7 +846,6 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                     ),
                   ),
                 ),
-
                 if (activeStickerImage.isNotEmpty)
                   Positioned(
                     bottom: 80,
@@ -693,8 +881,10 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
                                     width: 150,
                                     height: 150,
                                     fit: BoxFit.contain,
-                                    errorBuilder: (context, error, stackTrace) {
-                                      return const Icon(Icons.image_not_supported, size: 100, color: Colors.grey);
+                                    errorBuilder:
+                                        (context, error, stackTrace) {
+                                      return const Icon(Icons.image_not_supported,
+                                          size: 100, color: Colors.grey);
                                     },
                                   ),
                                 ),
@@ -713,7 +903,13 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
     );
   }
 
-  Widget _buildActionButton({required IconData icon, required String label, required Color color, required Color iconColor, required VoidCallback onTap}) {
+  Widget _buildActionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required Color iconColor,
+    required VoidCallback onTap,
+  }) {
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -721,11 +917,19 @@ class _GangTimerScreenState extends State<GangTimerScreen> with WidgetsBindingOb
           Container(
             width: 60,
             height: 60,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: AppTheme.border, width: 1.5)),
+            decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(color: AppTheme.border, width: 1.5)),
             child: Icon(icon, color: iconColor, size: 28),
           ),
           const SizedBox(height: 8),
-          Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.txtGrey)),
+          Text(label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.txtGrey)),
         ],
       ),
     );
