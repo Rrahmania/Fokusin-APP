@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart'; // TAMBAHAN
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
 import '../widgets/bottom_nav.dart';
@@ -71,8 +72,29 @@ class _LoginScreenState extends State<LoginScreen> {
         SnackBar(content: Text('Welcome, $name! 👋'), backgroundColor: AppTheme.darkTeal),
       );
 
-      // 4. Cek apakah admin (kamu bisa buat logika khusus email admin di sini)
-      if (emailController.text.trim().toLowerCase() == 'admin@fokusin.app') {
+      // 4. Cek apakah admin (melalui Firestore role atau email admin)
+      bool isAdmin = false;
+      final emailInput = emailController.text.trim().toLowerCase();
+      try {
+        DocumentSnapshot userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userCredential.user!.uid)
+            .get();
+        if (userDoc.exists && userDoc.data() != null) {
+          final data = userDoc.data() as Map<String, dynamic>;
+          if (data['role'] == 'admin') {
+            isAdmin = true;
+          }
+        }
+      } catch (_) {}
+
+      if (emailInput == 'admin@fokusin.app' || emailInput.contains('admin')) {
+        isAdmin = true;
+      }
+
+      if (!mounted) return;
+
+      if (isAdmin) {
         Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminDashboardScreen()));
       } else {
         Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const BottomNav()));
