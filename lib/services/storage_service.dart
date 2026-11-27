@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import '../models/music_model.dart';
 
 class StorageService {
@@ -540,7 +541,11 @@ class StorageService {
 
   static Future<String> loadApiKey() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyApiKey) ?? 'AQ.Ab8RN6IKRPaIfLV9cOSy4Q5aKQDJn9SRIJJpd_tq_GsC7amZcQ';
+    final savedKey = prefs.getString(_keyApiKey);
+    if (savedKey != null && savedKey.trim().isNotEmpty) {
+      return savedKey.trim();
+    }
+    return dotenv.env['GEMINI_API_KEY'] ?? '';
   }
 
   static String _todayStr() {

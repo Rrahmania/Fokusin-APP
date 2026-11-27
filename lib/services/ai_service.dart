@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'storage_service.dart';
 
@@ -62,10 +63,11 @@ class AiRecommendationItem {
 }
 
 class AiService {
-  static const String _defaultApiKey = String.fromEnvironment(
-    'GEMINI_API_KEY',
-    defaultValue: 'AQ.Ab8RN6IKRPaIfLV9cOSy4Q5aKQDJn9SRIJJpd_tq_GsC7amZcQ',
-  );
+  static String get _defaultApiKey {
+    final envKey = dotenv.env['GEMINI_API_KEY'] ?? '';
+    if (envKey.trim().isNotEmpty) return envKey.trim();
+    return const String.fromEnvironment('GEMINI_API_KEY', defaultValue: '');
+  }
 
   static Future<String> _getApiKey() async {
     final savedKey = await StorageService.loadApiKey();
