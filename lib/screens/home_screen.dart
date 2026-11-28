@@ -50,6 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadUser() async {
     try {
+      await StorageService.syncUserStatsWithFirestore();
       await StorageService.checkStreakStatus();
       final name = await StorageService.getCurrentUserName();
       final total = await StorageService.loadTotalPomodoro();

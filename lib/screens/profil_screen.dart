@@ -51,6 +51,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
 
   Future<void> _loadData() async {
     try {
+      await StorageService.syncUserStatsWithFirestore();
       await StorageService.checkStreakStatus();
       final n = await StorageService.getCurrentUserName();
       final e = await StorageService.getCurrentUserEmail();
@@ -282,13 +283,14 @@ class _ProfilScreenState extends State<ProfilScreen> {
                             );
                             return;
                           }
+                          final messenger = ScaffoldMessenger.of(context);
+                          Navigator.pop(context);
                           await StorageService.updateCurrentUserName(newName);
                           await StorageService.updateCurrentUserEmail(newEmail);
                           if (!mounted) return;
                           setState(() { name = newName; email = newEmail; });
-                          Navigator.pop(context);
 
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          messenger.showSnackBar(
                             SnackBar(content: const Text('Profile berhasil diperbarui ✓'), backgroundColor: AppTheme.darkTeal),
                           );
                         },

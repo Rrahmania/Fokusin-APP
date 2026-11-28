@@ -1,5 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/music_model.dart';
 
 class StorageService {
@@ -290,6 +293,18 @@ class StorageService {
   static Future<void> saveXp(int xp) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_keyXp, xp);
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+          'xp': xp,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint("Error saving XP to Firestore: $e");
+    }
   }
 
   static Future<int> loadXp() async {
@@ -301,9 +316,10 @@ class StorageService {
   static Future<bool> deductXp(int amount) async {
     if (await isAdmin()) return true;
     final prefs = await SharedPreferences.getInstance();
-    int currentXp = prefs.getInt(_keyXp) ?? 0;
+    final currentXp = prefs.getInt(_keyXp) ?? 0;
     if (currentXp >= amount) {
-      await prefs.setInt(_keyXp, currentXp - amount);
+      final newXp = currentXp - amount;
+      await saveXp(newXp);
       return true;
     }
     return false;
@@ -449,12 +465,127 @@ class StorageService {
     return prefs.getInt(_keyLastStreakValue) ?? 0;
   }
 
+  /// Memeriksa & Memperbarui Daily Login Streak serta Sinkronisasi Statistik Pengguna di Cloud Firestore
+  static Future<void> syncUserStatsWithFirestore() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+
+      final uid = user.uid;
+      final userDocRef = FirebaseFirestore.instance.collection('users').doc(uid);
+      final docSnap = await userDocRef.get();
+
+      final today = _todayStr();
+      final yesterday = _yesterdayStr();
+
+      int currentXp = await loadXp();
+      int currentTotalPomodoro = await loadTotalPomodoro();
+      int currentStreak = await loadStreak();
+
+      if (!docSnap.exists) {
+        await userDocRef.set({
+          'uid': uid,
+          'name': user.displayName ?? await getCurrentUserName(),
+          'email': user.email ?? await getCurrentUserEmail(),
+          'xp': currentXp,
+          'streak': 1,
+          'total_pomodoro': currentTotalPomodoro,
+          'today_pomodoro': await loadTodayPomodoro(),
+          'last_login_date': today,
+          'created_at': FieldValue.serverTimestamp(),
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_keyStreak, 1);
+        await prefs.setString(_keyLastDate, today);
+        return;
+      }
+
+      final data = docSnap.data() as Map<String, dynamic>;
+      final String lastLoginDate = data['last_login_date'] ?? '';
+      int dbStreak = (data['streak'] as num?)?.toInt() ?? 0;
+      int dbXp = (data['xp'] as num?)?.toInt() ?? currentXp;
+      int dbTotalPomodoro = (data['total_pomodoro'] as num?)?.toInt() ?? currentTotalPomodoro;
+
+      // LOGIKA CHECK-IN LOGIN HARIAN & DAY STREAK
+      int newStreak = dbStreak;
+
+      if (lastLoginDate == today) {
+        // Sudah login hari ini, pertahankan streak
+        if (dbStreak > 0) {
+          newStreak = dbStreak;
+        } else {
+          newStreak = currentStreak > 0 ? currentStreak : 1;
+        }
+      } else if (lastLoginDate == yesterday || _isYesterdayDate(lastLoginDate)) {
+        // Login berturut-turut hari kemarin dan hari ini! Day Streak + 1
+        newStreak = (dbStreak > 0 ? dbStreak : currentStreak) + 1;
+      } else {
+        // Tidak login/absen lebih dari 1 hari! Streak reset ke 1
+        newStreak = 1;
+      }
+
+      // Ambil nilai tertinggi antara Lokal dan DB untuk XP & Total Pomodoro
+      final updatedXp = dbXp > currentXp ? dbXp : currentXp;
+      final updatedTotalPomodoro = dbTotalPomodoro > currentTotalPomodoro ? dbTotalPomodoro : currentTotalPomodoro;
+
+      // Perbarui data ke Firestore
+      await userDocRef.set({
+        'streak': newStreak,
+        'last_login_date': today,
+        'xp': updatedXp,
+        'total_pomodoro': updatedTotalPomodoro,
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      // Sinkronkan ke penyimpanan lokal SharedPreferences agar UI langsung update
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_keyStreak, newStreak);
+      await prefs.setString(_keyLastDate, today);
+      await prefs.setInt(_keyXp, updatedXp);
+      await prefs.setInt(_keyTotalPomodoro, updatedTotalPomodoro);
+      await prefs.setBool(_keyStreakBroken, false);
+
+    } catch (e) {
+      debugPrint("Error sync user stats with Firestore: $e");
+    }
+  }
+
+  static bool _isYesterdayDate(String dateStr) {
+    if (dateStr.isEmpty) return false;
+    final parts = dateStr.split('-');
+    if (parts.length != 3) return false;
+    final year = int.tryParse(parts[0]) ?? 0;
+    final month = int.tryParse(parts[1]) ?? 0;
+    final day = int.tryParse(parts[2]) ?? 0;
+    final date = DateTime(year, month, day);
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(date).inDays;
+    return diff == 1;
+  }
+
   static Future<void> restoreStreak() async {
     final prefs = await SharedPreferences.getInstance();
     final lastValue = prefs.getInt(_keyLastStreakValue) ?? 0;
     await prefs.setInt(_keyStreak, lastValue);
     await prefs.setBool(_keyStreakBroken, false);
     await prefs.setString(_keyLastDate, _todayStr());
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+          'streak': lastValue,
+          'last_login_date': _todayStr(),
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint("Error restoring streak in Firestore: $e");
+    }
   }
 
   static Future<Map<String, int>> loadPomodoroHistory() async {
@@ -512,6 +643,21 @@ class StorageService {
     await _savePomodoroHistory(history);
 
     if (DateTime.now().hour < 10) await prefs.setBool(_keyEarlyBirdDone, true);
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+          'total_pomodoro': total,
+          'streak': streak,
+          'today_pomodoro': todayCount,
+          'last_login_date': today,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint("Error sync pomodoro completion to Firestore: $e");
+    }
   }
 
   static Future<List<String>> loadOwnedFrames() async {

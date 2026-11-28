@@ -65,6 +65,9 @@ class _LoginScreenState extends State<LoginScreen> {
           email: emailController.text.trim()
       );
 
+      // 3b. Sinkronkan statistik & daily login streak ke Firestore
+      await StorageService.syncUserStatsWithFirestore();
+
       if (!mounted) return;
       setState(() => isLoading = false);
 
