@@ -23,7 +23,7 @@ class MusicPlayerScreen extends StatelessWidget {
         final service = MusicService.instance;
         final current = service.current;
 
-        // CEK APAKAH TERKUNCI
+        // Cek apakah lagu terkunci (berbayar & belum dibeli)
         final isLocked = current.price > 0 && !service.isTrackOwned(current.title);
 
         final totalSecs = service.totalDuration.inSeconds > 0
@@ -40,38 +40,37 @@ class MusicPlayerScreen extends StatelessWidget {
               elevation: 0
           ),
           body: SafeArea(
-            // LAYOUT BUILDER UNTUK MENYESUAIKAN ORIENTASI HP
             child: LayoutBuilder(
               builder: (context, constraints) {
-                // Cek apakah HP sedang horizontal (landscape)
                 final isLandscape = constraints.maxWidth > constraints.maxHeight;
 
-                // Widget Bagian Player (Gambar, Judul, Progress, Tombol)
+                // ==================== WIDGET PLAYER (ATAS) ====================
                 final playerWidget = Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min, // Penting: agar tidak memaksa tinggi maksimal
                   children: [
-                    SizedBox(height: isLandscape ? 10 : 20),
+                    const SizedBox(height: 20),
+                    // Kotak Album / Gambar
                     Stack(
                       alignment: Alignment.center,
                       children: [
                         Container(
-                          width: isLandscape ? 140 : 220, // Gambar mengecil saat landscape
-                          height: isLandscape ? 140 : 220,
+                          width: isLandscape ? 140 : 200, // Sedikit diperkecil agar aman
+                          height: isLandscape ? 140 : 200,
                           decoration: BoxDecoration(
-                            color: isLocked ? Colors.grey : current.color,
+                            color: isLocked ? Colors.grey[700] : current.color,
                             borderRadius: BorderRadius.circular(30),
                           ),
-                          child: Icon(current.icon, size: isLandscape ? 60 : 100, color: Colors.white),
+                          child: Icon(current.icon, size: isLandscape ? 60 : 90, color: Colors.white),
                         ),
                         if (isLocked)
                           Container(
                             decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(30)),
-                            width: isLandscape ? 140 : 220,
-                            height: isLandscape ? 140 : 220,
+                            width: isLandscape ? 140 : 200,
+                            height: isLandscape ? 140 : 200,
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.lock, color: Colors.white, size: isLandscape ? 30 : 50),
+                                Icon(Icons.lock, color: Colors.white, size: isLandscape ? 30 : 45),
                                 const SizedBox(height: 8),
                                 Text('${current.price} XP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: isLandscape ? 12 : 14)),
                               ],
@@ -79,11 +78,13 @@ class MusicPlayerScreen extends StatelessWidget {
                           ),
                       ],
                     ),
-                    SizedBox(height: isLandscape ? 10 : 25),
-                    Text(current.title, style: TextStyle(fontSize: isLandscape ? 18 : 22, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                    const SizedBox(height: 20),
+                    // Judul & Artis
+                    Text(current.title, style: TextStyle(fontSize: isLandscape ? 18 : 22, fontWeight: FontWeight.bold, color: AppTheme.txt), textAlign: TextAlign.center),
                     const SizedBox(height: 5),
                     Text(current.artist, style: TextStyle(color: AppTheme.txtGrey, fontSize: isLandscape ? 12 : 14)),
-                    SizedBox(height: isLandscape ? 15 : 25),
+                    const SizedBox(height: 20),
+                    // Progress Bar
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 30),
                       child: Column(
@@ -111,58 +112,74 @@ class MusicPlayerScreen extends StatelessWidget {
                         ],
                       ),
                     ),
-                    SizedBox(height: isLandscape ? 10 : 20),
+                    const SizedBox(height: 20),
 
-                    // TOMBOL PLAY / BELI
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        IconButton(iconSize: isLandscape ? 30 : 40, onPressed: service.prev, icon: Icon(Icons.skip_previous, color: AppTheme.txt)),
-                        const SizedBox(width: 15),
-                        if (isLocked)
-                          ElevatedButton(
-                            onPressed: () async {
-                              bool success = await service.purchaseTrack(service.currentIndex);
-                              if (success) {
-                                service.togglePlay();
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Musik berhasil dibeli! 🎉'), backgroundColor: Colors.green),
-                                  );
-                                }
-                              } else {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('XP tidak cukup untuk membeli musik ini.'), backgroundColor: Colors.red),
-                                  );
-                                }
-                              }
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primary,
-                              padding: EdgeInsets.symmetric(horizontal: isLandscape ? 20 : 30, vertical: isLandscape ? 10 : 15),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                            ),
-                            child: Text('Beli - ${current.price} XP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: isLandscape ? 12 : 14)),
-                          )
-                        else
-                          Container(
-                            decoration: BoxDecoration(color: current.color, shape: BoxShape.circle),
-                            child: IconButton(
-                              iconSize: isLandscape ? 35 : 45,
-                              onPressed: service.togglePlay,
-                              icon: Icon(service.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
-                            ),
+                    // ==================== TOMBOL AKSI (PLAY / BELI) ====================
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton(
+                              iconSize: isLandscape ? 30 : 40,
+                              onPressed: isLocked ? null : service.prev,
+                              icon: Icon(Icons.skip_previous, color: isLocked ? AppTheme.border : AppTheme.txt)
                           ),
-                        const SizedBox(width: 15),
-                        IconButton(iconSize: isLandscape ? 30 : 40, onPressed: service.next, icon: Icon(Icons.skip_next, color: AppTheme.txt)),
-                      ],
+                          const SizedBox(width: 15),
+
+                          // TOMBOL UTAMA
+                          if (isLocked)
+                            Expanded( // Menggunakan Expanded agar tombol beli lebar dan tidak terpotong
+                              child: ElevatedButton(
+                                onPressed: () async {
+                                  bool success = await service.purchaseTrack(service.currentIndex);
+                                  if (success) {
+                                    service.togglePlay();
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Musik berhasil dibeli! 🎉'), backgroundColor: Colors.green),
+                                      );
+                                    }
+                                  } else {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('XP tidak cukup untuk membeli musik ini.'), backgroundColor: Colors.red),
+                                      );
+                                    }
+                                  }
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.primary,
+                                  padding: const EdgeInsets.symmetric(vertical: 15),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+                                ),
+                                child: Text('Beli - ${current.price} XP', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                              ),
+                            )
+                          else
+                            Container(
+                              decoration: BoxDecoration(color: current.color, shape: BoxShape.circle),
+                              child: IconButton(
+                                iconSize: isLandscape ? 35 : 45,
+                                onPressed: service.togglePlay,
+                                icon: Icon(service.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                              ),
+                            ),
+
+                          const SizedBox(width: 15),
+                          IconButton(
+                              iconSize: isLandscape ? 30 : 40,
+                              onPressed: isLocked ? null : service.next,
+                              icon: Icon(Icons.skip_next, color: isLocked ? AppTheme.border : AppTheme.txt)
+                          ),
+                        ],
+                      ),
                     ),
-                    SizedBox(height: isLandscape ? 20 : 30),
+                    const SizedBox(height: 20),
                   ],
                 );
 
-                // Widget Bagian Playlist
+                // ==================== WIDGET PLAYLIST (BAWAH) ====================
                 final playlistWidget = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -238,30 +255,34 @@ class MusicPlayerScreen extends StatelessWidget {
                   ],
                 );
 
-                // JIKA LANDSCAPE: Tampilkan kiri-kanan (Row)
+                // ==================== LAYOUT RESPONSIF ====================
                 if (isLandscape) {
                   return Row(
                     children: [
-                      // Kiri: Player (Dibungkus scroll agar aman kalau layar HP sangat pendek)
                       Expanded(
-                        flex: 5,
-                        child: SingleChildScrollView(child: playerWidget),
+                          flex: 5,
+                          // PENTING: Bungkus playerWidget dengan ScrollView agar tidak overflow
+                          child: SingleChildScrollView(
+                            child: playerWidget,
+                          )
                       ),
-                      // Kanan: Playlist
-                      Expanded(
-                        flex: 5,
-                        child: playlistWidget,
-                      ),
+                      Expanded(flex: 5, child: playlistWidget),
                     ],
                   );
                 }
 
-                // JIKA PORTRAIT: Tampilkan atas-bawah (Column)
-                return Column(
-                  children: [
-                    playerWidget,
-                    Expanded(child: playlistWidget),
-                  ],
+                // MODE PORTRAIT: Bungkus playerWidget dengan ScrollView
+                return SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      playerWidget,
+                      // Playlist di dalam ScrollView utama
+                      SizedBox(
+                        height: 400, // Beri tinggi eksplisit agar list bisa di-scroll
+                        child: playlistWidget,
+                      ),
+                    ],
+                  ),
                 );
               },
             ),

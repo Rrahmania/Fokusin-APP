@@ -245,6 +245,7 @@ class _TimerScreenState extends State<TimerScreen> {
   @override
   Widget build(BuildContext context) {
     final isRunning = _timer.isRunning;
+    final isFailed = _timer.isFailed; // Cek status gagal
     final screenWidth = MediaQuery.of(context).size.width;
     final circleSize = (screenWidth * 0.75).clamp(240.0, 320.0);
 
@@ -262,7 +263,6 @@ class _TimerScreenState extends State<TimerScreen> {
           IconButton(icon: Icon(Icons.more_horiz, color: AppTheme.txt), onPressed: _openSettings),
         ],
       ),
-      // BUNGKUS DENGAN LAYOUT BUILDER & SCROLL VIEW AGAR ANTI OVERFLOW
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -283,19 +283,30 @@ class _TimerScreenState extends State<TimerScreen> {
                               value: _timer.remainingSeconds / (_timer.selectedMinutes * 60 + _timer.selectedSeconds),
                               strokeWidth: 10,
                               backgroundColor: AppTheme.border,
-                              color: AppTheme.primary,
+                              color: isFailed ? Colors.red : AppTheme.primary, // Merah jika gagal
                               strokeCap: StrokeCap.round,
                             ),
                           ),
                           Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(_timer.timerText, style: TextStyle(fontSize: 72, fontWeight: FontWeight.w300, color: AppTheme.txt, letterSpacing: -2)),
+                              Text(_timer.timerText, style: TextStyle(fontSize: 72, fontWeight: FontWeight.w300, color: isFailed ? Colors.red : AppTheme.txt, letterSpacing: -2)),
                               const SizedBox(height: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                                decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(20)),
-                                child: Text(_timer.selectedActivity.toUpperCase(), style: TextStyle(color: AppTheme.primary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+                                decoration: BoxDecoration(
+                                    color: isFailed ? Colors.red.withValues(alpha: 0.1) : AppTheme.primary.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(20)
+                                ),
+                                child: Text(
+                                    isFailed ? 'GAGAL' : _timer.selectedActivity.toUpperCase(),
+                                    style: TextStyle(
+                                        color: isFailed ? Colors.red : AppTheme.primary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 1.5
+                                    )
+                                ),
                               ),
                             ],
                           ),
@@ -314,7 +325,7 @@ class _TimerScreenState extends State<TimerScreen> {
                             return Padding(
                               padding: const EdgeInsets.only(right: 12),
                               child: GestureDetector(
-                                onTap: isRunning ? null : () => _timer.setActivity(name),
+                                onTap: (isRunning || isFailed) ? null : () => _timer.setActivity(name),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 20),
                                   decoration: BoxDecoration(
@@ -332,30 +343,58 @@ class _TimerScreenState extends State<TimerScreen> {
                         ),
                       ),
                       const SizedBox(height: 32),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (isRunning)
-                            IconButton(onPressed: () => _timer.reset(), icon: Icon(Icons.stop_rounded, color: Colors.red.shade300, size: 40)),
-                          const SizedBox(width: 24),
-                          GestureDetector(
-                            onTap: _timer.toggle,
-                            child: Container(
-                              width: 80,
-                              height: 80,
-                              decoration: BoxDecoration(
-                                color: AppTheme.primary,
-                                shape: BoxShape.circle,
-                                boxShadow: [BoxShadow(color: AppTheme.primary.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 10))],
+
+                      // ================= LOGIKA TOMBOL SAAT GAGAL / NORMAL =================
+                      if (isFailed)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            children: [
+                              const Text(
+                                'Kamu keluar dari aplikasi! Sesi dibatalkan.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
                               ),
-                              child: Icon(isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 40),
-                            ),
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                width: double.infinity,
+                                height: 56,
+                                child: ElevatedButton(
+                                  onPressed: () => _timer.reset(),
+                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                                  child: const Text('ULANGI SESI', style: TextStyle(color: Colors.white)),
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          if (!isRunning)
-                            IconButton(onPressed: _openCustomTimeDialog, icon: Icon(Icons.add_rounded, color: AppTheme.txt, size: 40)),
-                        ],
-                      ),
+                        )
+                      else
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (isRunning)
+                              IconButton(onPressed: () => _timer.reset(), icon: Icon(Icons.stop_rounded, color: Colors.red.shade300, size: 40)),
+                            const SizedBox(width: 24),
+                            GestureDetector(
+                              onTap: _timer.toggle,
+                              child: Container(
+                                width: 80,
+                                height: 80,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.primary,
+                                  shape: BoxShape.circle,
+                                  boxShadow: [BoxShadow(color: AppTheme.primary.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 10))],
+                                ),
+                                child: Icon(isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 40),
+                              ),
+                            ),
+                            const SizedBox(width: 24),
+                            if (!isRunning)
+                              IconButton(onPressed: _openCustomTimeDialog, icon: Icon(Icons.add_rounded, color: AppTheme.txt, size: 40)),
+                          ],
+                        ),
+                      // =====================================================================
+
                       const SizedBox(height: 60),
                     ],
                   ),

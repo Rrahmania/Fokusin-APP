@@ -2,18 +2,24 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:screen_lock_detector/screen_lock_detector.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:vibration/vibration.dart'; // TAMBAHAN
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
 import '../services/music_service.dart';
 
 class GangTimerScreen extends StatefulWidget {
   final String gangName;
+  final String gangId;
   final int durationMinutes;
+  final bool isOneTime;
 
   const GangTimerScreen({
     super.key,
     required this.gangName,
+    required this.gangId,
     required this.durationMinutes,
+    required this.isOneTime,
   });
 
   @override
@@ -36,20 +42,20 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   final int costFreeze = 20;
   final int costAddTime = 30;
   final int costGangMusic = 10;
-  final int rewardXp = 150;
+  final int xpPerMinute = 3;
+
+  int get rewardXp => widget.durationMinutes * xpPerMinute;
 
   String activeStickerImage = '';
 
   late AnimationController _stickerController;
   final AudioPlayer _sfxPlayer = AudioPlayer();
 
-  // ============ STATE UNTUK DETEKSI SCREEN LOCK ============
   StreamSubscription<ScreenStatus>? _screenLockSubscription;
   bool _isScreenLocked = false;
   bool _isCompleted = false;
   Timer? _gracePeriodTimer;
   DateTime? _pausedAt;
-  // =======================================================
 
   final List<Map<String, String>> stickerList = [
     {'image': 'assets/images/happy.jpeg', 'sound': 'happy.mp3'},
@@ -82,14 +88,11 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   void _initScreenLockDetector() {
     ScreenLockDetector.checkScreenStatus().then((status) {
       _isScreenLocked = (status == ScreenStatus.locked);
-      debugPrint('[GangTimer] Initial screen locked: $_isScreenLocked');
     });
 
-    _screenLockSubscription =
-        ScreenLockDetector.statusStream.listen((status) {
-          _isScreenLocked = (status == ScreenStatus.locked);
-          debugPrint('[GangTimer] ScreenStatus changed: $status → locked=$_isScreenLocked');
-        });
+    _screenLockSubscription = ScreenLockDetector.statusStream.listen((status) {
+      _isScreenLocked = (status == ScreenStatus.locked);
+    });
   }
 
   @override
@@ -100,6 +103,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     _timer?.cancel();
     _freezeTimer?.cancel();
     _stickerController.dispose();
+    _sfxPlayer.stop();
     _sfxPlayer.dispose();
     MusicService.instance.removeListener(_onMusicChanged);
     super.dispose();
@@ -114,57 +118,33 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     if (mounted) setState(() => userXp = xp);
   }
 
-  // ==================== LIFECYCLE HANDLER (FINAL FIX) ====================
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.paused) {
-      // Simpan timestamp paused
       _pausedAt = DateTime.now();
-      debugPrint('[GangTimer] App PAUSED at $_pausedAt');
-
-      // Batalkan grace period sebelumnya jika ada
       _gracePeriodTimer?.cancel();
 
-      // Beri grace period 1000ms agar screen_lock_detector sempat update
       _gracePeriodTimer = Timer(const Duration(milliseconds: 1000), () {
-        // Cek ulang setelah 1 detik
-        // Jika layar TIDAK terkunci DAN timer masih jalan → user keluar app → GAGAL
-        // Jika layar terkunci → HP sleep → timer TETAP JALAN
         if (!_isScreenLocked && isRunning && !isFailed && !_isCompleted) {
-          debugPrint('[GangTimer] ❌ User EXITED app (screen NOT locked). FAILED!');
           _handleExitPenalty();
-        } else if (_isScreenLocked) {
-          debugPrint('[GangTimer] ✅ HP SLEEP detected (screen locked). Timer continues.');
-        } else {
-          debugPrint('[GangTimer] Timer not running or already failed. No action.');
         }
       });
     } else if (state == AppLifecycleState.resumed) {
-      // Batalkan grace period karena app sudah kembali
       _gracePeriodTimer?.cancel();
-      debugPrint('[GangTimer] App RESUMED. Cancelled grace period.');
-
-      // Sinkronkan timer
       if (isRunning && !isFailed && !_isCompleted) {
         _checkSavedTimer();
       }
       _pausedAt = null;
-    } else if (state == AppLifecycleState.inactive) {
-      // App masih terlihat tapi tidak fokus (notifikasi, dll)
-      // Tidak perlu aksi apa-apa
-      debugPrint('[GangTimer] App INACTIVE. No action.');
     }
   }
-  // ==================================================================
 
   Future<void> _checkSavedTimer() async {
     final endTime = await StorageService.getTimerEndTime();
     if (endTime != null) {
       final now = DateTime.now();
       if (now.isAfter(endTime)) {
-        // Timer selesai saat HP mati / app killed
         setState(() {
           isRunning = false;
           remainingSeconds = 0;
@@ -175,7 +155,6 @@ class _GangTimerScreenState extends State<GangTimerScreen>
           _completeGangSession();
         }
       } else {
-        // Timer masih berjalan, hitung sisa
         final diff = endTime.difference(now).inSeconds;
         setState(() {
           isRunning = true;
@@ -192,6 +171,14 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     _gracePeriodTimer?.cancel();
     StorageService.clearTimer();
     MusicService.instance.stop();
+
+    // GETARAN SAAT GAGAL
+    Vibration.hasVibrator().then((bool? hasVibrator) {
+      if (hasVibrator == true) {
+        Vibration.vibrate(pattern: [500, 200, 500, 200, 500]);
+      }
+    });
+
     setState(() {
       isRunning = false;
       isFailed = true;
@@ -212,7 +199,6 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     }
 
     if (isRunning) {
-      // PAUSE TIMER manual
       _timer?.cancel();
       _freezeTimer?.cancel();
       await StorageService.clearTimer();
@@ -222,7 +208,6 @@ class _GangTimerScreenState extends State<GangTimerScreen>
         freezeRemainingSeconds = 0;
       });
     } else {
-      // START TIMER
       setState(() => isRunning = true);
 
       final endTime = DateTime.now().add(Duration(seconds: remainingSeconds));
@@ -276,20 +261,62 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     MusicService.instance.stop();
     await StorageService.clearTimer();
 
+    try {
+      await _sfxPlayer.stop();
+      await _sfxPlayer.setReleaseMode(ReleaseMode.loop);
+      await _sfxPlayer.play(AssetSource('sounds/alarm.mp3'));
+    } catch (e) {
+      debugPrint("Gagal memutar alarm gang: $e");
+    }
+
     int currentXp = await StorageService.loadXp();
     await StorageService.saveXp(currentXp + rewardXp);
+
+    if (widget.isOneTime) {
+      try {
+        await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).delete();
+      } catch (e) {
+        debugPrint('Gagal menghapus gang one-time: $e');
+      }
+    } else {
+      try {
+        await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).update({
+          'completed': FieldValue.increment(1),
+        });
+
+        final doc = await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).get();
+        final data = doc.data();
+        if (data != null) {
+          final completed = (data['completed'] as num?)?.toInt() ?? 0;
+          final target = (data['target'] as num?)?.toInt() ?? 10;
+
+          if (completed >= target && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('🎉 Target Gang tercapai! Leader dapat memperbarui target atau membubarkan Gang.'),
+                backgroundColor: Colors.green,
+              ),
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('Gagal update progres gang: $e');
+      }
+    }
 
     if (!mounted) return;
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => AlertDialog(
-        title: const Text('Gang Focus Selesai! 🎉'),
+        title: Text(widget.isOneTime ? 'Gang Selesai & Bubar! 🎉' : 'Gang Focus Selesai! 🎉'),
         content: Text(
-            'Luar biasa! Tim ${widget.gangName} berhasil menyelesaikan sesi fokus.\n\n+$rewardXp XP untukmu.'),
+            'Luar biasa! Tim ${widget.gangName} berhasil menyelesaikan sesi fokus.\n\n+$rewardXp XP untukmu.'
+                '${widget.isOneTime ? '\n\nGang ini telah selesai dan dibubarkan.' : ''}'),
         actions: [
           TextButton(
             onPressed: () {
+              _sfxPlayer.stop();
               Navigator.pop(context);
               Navigator.pop(context);
             },
@@ -505,6 +532,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   void _sendSticker(String imagePath, String soundFile) async {
     try {
       await _sfxPlayer.stop();
+      await _sfxPlayer.setReleaseMode(ReleaseMode.release);
       await _sfxPlayer.play(AssetSource('sounds/$soundFile'));
     } catch (e) {
       debugPrint("Gagal memutar suara SFX: $e");
@@ -613,7 +641,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                 color: AppTheme.accent.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(20)),
                             child: Text(
-                                'Sesi Gang (${widget.durationMinutes} Menit)',
+                                'Sesi Gang (${widget.durationMinutes} Menit) • +$rewardXp XP',
                                 style: TextStyle(
                                     color: Colors.orange.shade800,
                                     fontWeight: FontWeight.bold)),

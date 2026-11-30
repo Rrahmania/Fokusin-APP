@@ -44,9 +44,10 @@ class _FokusinAppState extends State<FokusinApp> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       try {
+        TimerService.instance.init(); // <--- TAMBAHKAN INI
         MusicService.instance.init();
       } catch (e) {
-        debugPrint("Gagal inisialisasi musik: $e");
+        debugPrint("Gagal inisialisasi service: $e");
       }
     });
   }
