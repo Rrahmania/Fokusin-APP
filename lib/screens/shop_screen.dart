@@ -26,6 +26,7 @@ class _ShopScreenState extends State<ShopScreen> {
   }
 
   Future<void> _load() async {
+    await MusicService.instance.reloadPlaylist();
     final userXp = await StorageService.loadXp();
     final owned = await StorageService.loadOwnedFrames();
     final equipped = await StorageService.loadEquippedFrame();
@@ -89,28 +90,35 @@ class _ShopScreenState extends State<ShopScreen> {
 
   // ================= LOGIKA BELI MUSIK =================
   Future<void> _buyMusic(int index, MusicTrack track) async {
-    if (xp < track.price) {
+    if (MusicService.instance.isTrackOwned(track.title)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lagu "${track.title}" sudah kamu miliki.'), backgroundColor: AppTheme.primary));
+      return;
+    }
+
+    if (xp < track.price && track.price > 0) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('XP kamu tidak cukup! Butuh ${track.price} XP.'), backgroundColor: Colors.red));
       return;
     }
 
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('Beli ${track.title}?'),
-        content: Text('Gunakan ${track.price} XP untuk membeli musik ini?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 16)),
-            child: const Text('Beli', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
+    if (track.price > 0) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text('Beli ${track.title}?'),
+          content: Text('Gunakan ${track.price} XP untuk membuka musik ini?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 16)),
+              child: const Text('Beli', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
 
-    if (confirm != true) return;
+      if (confirm != true) return;
+    }
 
     // Panggil fungsi purchaseTrack dari MusicService
     final success = await MusicService.instance.purchaseTrack(index);
@@ -118,11 +126,11 @@ class _ShopScreenState extends State<ShopScreen> {
     if (!mounted) return;
 
     if (success) {
-      await _load(); // Reload XP setelah dikurangi
+      await _load();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${track.title} berhasil dibeli! 🎉'), backgroundColor: AppTheme.darkTeal));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${track.title} berhasil dibuka! 🎉'), backgroundColor: AppTheme.darkTeal));
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gagal membeli musik. Coba lagi.'), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gagal membuka musik. Coba lagi.'), backgroundColor: Colors.red));
     }
   }
 
@@ -180,7 +188,7 @@ class _ShopScreenState extends State<ShopScreen> {
                 onBuy: () => _buyFrame(frame),
                 onEquip: () => _equipFrame(frame),
               );
-            }).toList(),
+            }),
 
             const SizedBox(height: 32),
 
@@ -189,18 +197,26 @@ class _ShopScreenState extends State<ShopScreen> {
             const SizedBox(height: 6),
             Text('Beli musik untuk menemani sesi fokusmu', style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
             const SizedBox(height: 20),
-            ...MusicService.instance.playlist.asMap().entries.map((entry) {
-              final index = entry.key;
-              final track = entry.value;
-              final owned = MusicService.instance.isTrackOwned(track.title) || track.price == 0;
+            ListenableBuilder(
+              listenable: MusicService.instance,
+              builder: (context, _) {
+                final playlist = MusicService.instance.playlist;
+                return Column(
+                  children: playlist.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final track = entry.value;
+                    final owned = MusicService.instance.isTrackOwned(track.title) || track.price == 0;
 
-              return _MusicCard(
-                track: track,
-                owned: owned,
-                canAfford: xp >= track.price,
-                onBuy: () => _buyMusic(index, track),
-              );
-            }).toList(),
+                    return _MusicCard(
+                      track: track,
+                      owned: owned,
+                      canAfford: xp >= track.price,
+                      onBuy: () => _buyMusic(index, track),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
           ],
         ),
       ),

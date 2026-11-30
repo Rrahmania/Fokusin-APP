@@ -51,6 +51,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
 
   Future<void> _loadData() async {
     try {
+      await StorageService.fetchAndRestoreUserStatsFromFirestore();
       await StorageService.syncUserStatsWithFirestore();
       await StorageService.checkStreakStatus();
       final n = await StorageService.getCurrentUserName();
@@ -645,7 +646,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
               _SwitchTile(icon: darkMode ? Icons.dark_mode : Icons.light_mode, title: 'Dark Mode', value: darkMode, onChanged: _toggleDarkMode),
               _SwitchTile(icon: Icons.lock_outline, title: 'Kunci Aplikasi', value: lockApp, onChanged: _toggleLockApp),
               _TileButton(icon: Icons.auto_awesome, title: 'Pengaturan Gemini AI', onTap: _showApiKeySettings),
-              _TileButton(icon: Icons.bar_chart_rounded, title: 'Statistik Mingguan', onTap: _openStatistics),
+              _TileButton(icon: Icons.bar_chart_rounded, title: 'Statistik', onTap: _openStatistics),
               _TileButton(icon: Icons.help_outline, title: 'Help & Support', onTap: _showHelp),
               const SizedBox(height: 20),
               SizedBox(

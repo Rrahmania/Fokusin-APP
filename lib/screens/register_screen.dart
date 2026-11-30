@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart'; // 1. TAMBAHAN IMPORT FIRESTORE
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
+import '../widgets/bottom_nav.dart';
 import 'login_screen.dart';
+import 'admin_dashboard_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -41,10 +43,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   String? validateEmail(String? value) {
-    if (value == null || value.trim().isEmpty) return 'Email cannot be empty.';
-    final email = value.trim();
-    final regex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-    if (!regex.hasMatch(email)) return 'Invalid email format';
+    if (value == null || value.trim().isEmpty) return 'Email tidak boleh kosong.';
+    final email = value.trim().toLowerCase();
+    final regex = RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$');
+    if (!regex.hasMatch(email)) return 'Gunakan format email asli yang valid (contoh: nama@gmail.com)';
+
+    final domain = email.split('@').last;
+    if (domain == 'test.com' || domain == 'example.com' || domain == 'temp.com' || domain == 'fake.com' || domain.length < 4) {
+      return 'Gunakan penyedia email asli yang valid.';
+    }
     return null;
   }
 
@@ -64,35 +71,60 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => isLoading = true);
 
+    final userEmail = emailController.text.trim().toLowerCase();
+
+    if (await StorageService.isEmailBlacklisted(userEmail)) {
+      if (!mounted) return;
+      setState(() => isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ Email ini telah DIHAPUS oleh Admin dan tidak dapat mendaftar kembali.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (await StorageService.isUserBlocked(userEmail)) {
+      if (!mounted) return;
+      setState(() => isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('🚫 Email ini DIBLOKIR oleh Admin.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     try {
-      // 1. Buat akun di Firebase Authentication
       UserCredential userCredential = await _auth.createUserWithEmailAndPassword(
-        email: emailController.text.trim(),
+        email: userEmail,
         password: passwordController.text,
       );
 
-      // 2. Simpan nama user ke profil Firebase Auth
       await userCredential.user?.updateDisplayName(nameController.text.trim());
 
-      // 3. SIMPAN DATA KE CLOUD FIRESTORE (GUDANG DATABASE)
-      // Data ini yang nanti akan muncul di menu Firestore Console
-      final userEmail = emailController.text.trim().toLowerCase();
       final userRole = (userEmail == 'admin@fokusin.app' || userEmail.contains('admin')) ? 'admin' : 'user';
 
       await FirebaseFirestore.instance.collection('users').doc(userCredential.user!.uid).set({
         'uid': userCredential.user!.uid,
         'name': nameController.text.trim(),
-        'email': emailController.text.trim(),
+        'email': userEmail,
         'role': userRole,
-        'xp': 0, // XP awal
-        'streak': 0, // Streak awal
-        'created_at': FieldValue.serverTimestamp(), // Waktu pendaftaran
+        'xp': 0,
+        'streak': 0,
+        'created_at': FieldValue.serverTimestamp(),
       });
 
-      // 4. Simpan ke local storage (biar UI HomeScreen kamu yang lama tetap jalan)
+      await StorageService.registerUser(
+        name: nameController.text.trim(),
+        email: userEmail,
+        password: passwordController.text,
+      );
       await StorageService.setCurrentUser(
-          name: nameController.text.trim(),
-          email: emailController.text.trim()
+        name: nameController.text.trim(),
+        email: userEmail,
       );
 
       if (!mounted) return;
@@ -130,13 +162,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
         SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
       );
     }
-  }
-
-  // Fitur Google Sign-In bisa ditambahkan nanti
-  void registerWithGoogle() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Fitur Google Sign-In akan segera hadir!'), backgroundColor: Colors.orange),
-    );
   }
 
   @override
@@ -221,43 +246,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     child: isLoading
                         ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Text('CREATE ACCOUNT'),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(child: Divider(color: AppTheme.border, thickness: 1.5)),
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('atau', style: TextStyle(color: AppTheme.txtGrey, fontSize: 13))),
-                    Expanded(child: Divider(color: AppTheme.border, thickness: 1.5)),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: OutlinedButton(
-                    onPressed: isLoading ? null : registerWithGoogle,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.txt,
-                      backgroundColor: AppTheme.card,
-                      side: BorderSide(color: AppTheme.border, width: 1.5),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Image.asset(
-                          'assets/images/google_logo.png',
-                          width: 24,
-                          height: 24,
-                          errorBuilder: (context, error, stackTrace) {
-                            return const Icon(Icons.g_mobiledata, size: 30, color: Color(0xFF4285F4));
-                          },
-                        ),
-                        const SizedBox(width: 8),
-                        Text('Sign up with Google', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.txt)),
-                      ],
-                    ),
                   ),
                 ),
                 const SizedBox(height: 20),

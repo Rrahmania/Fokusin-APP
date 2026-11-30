@@ -29,52 +29,68 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   Future<void> _load() async {
-    userXp = await StorageService.loadXp();
-    final history = await StorageService.loadPomodoroHistory();
-    final totalAll = await StorageService.loadTotalPomodoro();
-    final streak = await StorageService.loadStreak();
+    try {
+      await StorageService.fetchAndRestoreUserStatsFromFirestore();
+      userXp = await StorageService.loadXp();
+      final history = await StorageService.loadPomodoroHistory();
+      final totalAll = await StorageService.loadTotalPomodoro();
+      final streak = await StorageService.loadStreak();
 
-    final now = DateTime.now();
-    final monday = now.subtract(Duration(days: now.weekday - 1));
-    final mondayDate = DateTime(monday.year, monday.month, monday.day);
-
-    final week = <MapEntry<DateTime, int>>[];
-    for (int i = 0; i < 7; i++) {
-      final date = mondayDate.add(Duration(days: i));
-      final key = '${date.year}-${date.month}-${date.day}';
-      week.add(MapEntry(date, history[key] ?? 0));
-    }
-
-    final totalW = week.fold<int>(0, (sum, e) => sum + e.value);
-
-    int best = 0;
-    String bestName = '-';
-    for (final e in week) {
-      if (e.key.isAfter(now)) continue;
-      if (e.value > best) {
-        best = e.value;
-        bestName = _dayName(e.key.weekday);
+      // Sync stats with Firestore database
+      try {
+        await StorageService.syncUserStatsWithFirestore();
+      } catch (e) {
+        debugPrint("Sync error: $e");
       }
-    }
 
-    int daysElapsed = 0;
-    for (final e in week) {
-      if (!e.key.isAfter(now)) daysElapsed++;
-    }
-    final avg = daysElapsed > 0 ? totalW / daysElapsed : 0.0;
+      final now = DateTime.now();
+      final monday = now.subtract(Duration(days: now.weekday - 1));
+      final mondayDate = DateTime(monday.year, monday.month, monday.day);
 
-    if (!mounted) return;
-    setState(() {
-      weekData = week;
-      totalWeek = totalW;
-      bestDay = best;
-      bestDayName = bestName;
-      average = avg;
-      totalAllTime = totalAll;
-      currentStreak = streak;
-      totalXp = userXp;
-      isLoading = false;
-    });
+      final week = <MapEntry<DateTime, int>>[];
+      for (int i = 0; i < 7; i++) {
+        final date = mondayDate.add(Duration(days: i));
+        final key = '${date.year}-${date.month}-${date.day}';
+        week.add(MapEntry(date, history[key] ?? 0));
+      }
+
+      final totalW = week.fold<int>(0, (sum, e) => sum + e.value);
+
+      int best = 0;
+      String bestName = '-';
+      for (final e in week) {
+        if (e.key.isAfter(now)) continue;
+        if (e.value > best) {
+          best = e.value;
+          bestName = _dayName(e.key.weekday);
+        }
+      }
+
+      int daysElapsed = 0;
+      for (final e in week) {
+        if (!e.key.isAfter(now)) daysElapsed++;
+      }
+      final avg = daysElapsed > 0 ? totalW / daysElapsed : 0.0;
+
+      if (!mounted) return;
+      setState(() {
+        weekData = week;
+        totalWeek = totalW;
+        bestDay = best;
+        bestDayName = bestName;
+        average = avg;
+        totalAllTime = totalAll;
+        currentStreak = streak;
+        totalXp = userXp;
+        isLoading = false;
+      });
+    } catch (e) {
+      debugPrint("Error loading statistics: $e");
+      if (!mounted) return;
+      setState(() {
+        isLoading = false;
+      });
+    }
   }
 
   String _dayName(int weekday) {
@@ -243,6 +259,9 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   Future<void> _evaluateAiPerformance() async {
+    final userName = await StorageService.getCurrentUserName();
+
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -268,6 +287,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 currentStreak: currentStreak,
                 totalXp: totalXp,
                 weekHistory: historyMap,
+                userName: userName,
               ).then((result) {
                 if (context.mounted) {
                   setModalState(() {
@@ -443,37 +463,11 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  Widget _buildLockedStats() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(32),
-      margin: const EdgeInsets.only(top: 20, bottom: 20),
-      decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppTheme.border, width: 1.5),
-      ),
-      child: Column(
-        children: [
-          const Icon(Icons.lock, size: 40, color: Colors.orange),
-          const SizedBox(height: 16),
-          Text('Statistik Terkunci', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-          const SizedBox(height: 8),
-          Text('Kumpulkan 300 XP untuk membuka detail grafik mingguan.', textAlign: TextAlign.center, style: TextStyle(color: AppTheme.txtGrey)),
-          const SizedBox(height: 16),
-          LinearProgressIndicator(value: (userXp / 300).clamp(0.0, 1.0), backgroundColor: AppTheme.border, color: AppTheme.primary),
-          const SizedBox(height: 8),
-          Text('$userXp / 300 XP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary)),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.bg,
-      appBar: AppBar(title: const Text('Statistik Mingguan'), centerTitle: false, backgroundColor: AppTheme.bg, elevation: 0),
+      appBar: AppBar(title: const Text('Statistik'), centerTitle: false, backgroundColor: AppTheme.bg, elevation: 0),
       body: isLoading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -556,76 +550,71 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               ),
               const SizedBox(height: 32),
 
-              // --- LOGIKA KUNCI STATISTIK (300 XP) ---
-              if (userXp >= 300) ...[
-                Text('Grafik Harian', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
-                  decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
-                  child: SizedBox(
-                    height: 180,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: weekData.map((entry) {
-                        final maxVal = weekData.map((e) => e.value).reduce((a, b) => a > b ? a : b);
-                        final ratio = maxVal == 0 ? 0.0 : entry.value / maxVal;
-                        return _BarColumn(
-                          label: _dayName(entry.key.weekday),
-                          date: _formatDate(entry.key),
-                          value: entry.value,
-                          ratio: ratio,
-                          isToday: _isToday(entry.key),
-                          isFuture: _isFuture(entry.key),
-                          onTap: () => _showDayDetail(entry.key, entry.value),
-                        );
-                      }).toList(),
-                    ),
+              Text('Grafik Harian', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+                decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
+                child: SizedBox(
+                  height: 180,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: weekData.map((entry) {
+                      final maxVal = weekData.map((e) => e.value).fold<int>(0, (a, b) => a > b ? a : b);
+                      final ratio = maxVal == 0 ? 0.0 : entry.value / maxVal;
+                      return _BarColumn(
+                        label: _dayName(entry.key.weekday),
+                        date: _formatDate(entry.key),
+                        value: entry.value,
+                        ratio: ratio,
+                        isToday: _isToday(entry.key),
+                        isFuture: _isFuture(entry.key),
+                        onTap: () => _showDayDetail(entry.key, entry.value),
+                      );
+                    }).toList(),
                   ),
                 ),
-                const SizedBox(height: 32),
-                Text('Ringkasan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(child: _SummaryCard(icon: Icons.trending_up, value: average.toStringAsFixed(1), label: 'Rata-rata/hari', color: AppTheme.primary)),
-                    const SizedBox(width: 12),
-                    Expanded(child: _SummaryCard(icon: Icons.emoji_events, value: '$bestDay', label: 'Hari Terbaik ($bestDayName)', color: AppTheme.accent)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(child: _SummaryCard(icon: Icons.timer, value: '$totalAllTime', label: 'Total All-time', color: Colors.blue)),
-                    const SizedBox(width: 12),
-                    Expanded(child: _SummaryCard(icon: Icons.local_fire_department, value: '$currentStreak', label: 'Streak Sekarang', color: Colors.redAccent)),
-                  ],
-                ),
-                const SizedBox(height: 32),
-                Row(
-                  children: [
-                    Text('Detail Harian', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                    const SizedBox(width: 8),
-                    Icon(Icons.touch_app_rounded, size: 16, color: AppTheme.txtGrey), // Hapus const
-                    const SizedBox(width: 4),
-                    Text('Tap untuk detail', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                ...weekData.map((entry) {
-                  return _DailyRow(
-                    dayName: _dayName(entry.key.weekday),
-                    date: _formatDate(entry.key),
-                    value: entry.value,
-                    isToday: _isToday(entry.key),
-                    isFuture: _isFuture(entry.key),
-                    onTap: () => _showDayDetail(entry.key, entry.value),
-                  );
-                }).toList(),
-              ] else ...[
-                _buildLockedStats(),
-              ],
+              ),
+              const SizedBox(height: 32),
+              Text('Ringkasan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(child: _SummaryCard(icon: Icons.trending_up, value: average.toStringAsFixed(1), label: 'Rata-rata/hari', color: AppTheme.primary)),
+                  const SizedBox(width: 12),
+                  Expanded(child: _SummaryCard(icon: Icons.emoji_events, value: '$bestDay', label: 'Hari Terbaik ($bestDayName)', color: AppTheme.accent)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: _SummaryCard(icon: Icons.timer, value: '$totalAllTime', label: 'Total All-time', color: Colors.blue)),
+                  const SizedBox(width: 12),
+                  Expanded(child: _SummaryCard(icon: Icons.local_fire_department, value: '$currentStreak', label: 'Streak Sekarang', color: Colors.redAccent)),
+                ],
+              ),
+              const SizedBox(height: 32),
+              Row(
+                children: [
+                  Text('Detail Harian', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                  const SizedBox(width: 8),
+                  Icon(Icons.touch_app_rounded, size: 16, color: AppTheme.txtGrey),
+                  const SizedBox(width: 4),
+                  Text('Tap untuk detail', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ...weekData.map((entry) {
+                return _DailyRow(
+                  dayName: _dayName(entry.key.weekday),
+                  date: _formatDate(entry.key),
+                  value: entry.value,
+                  isToday: _isToday(entry.key),
+                  isFuture: _isFuture(entry.key),
+                  onTap: () => _showDayDetail(entry.key, entry.value),
+                );
+              }),
               const SizedBox(height: 20),
             ],
           ),

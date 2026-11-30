@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -36,26 +37,228 @@ class StorageService {
   static const String _keyGangTimerEnd = 'gang_timer_end';
   static const String _keyPomodoroTimerEnd = 'pomodoro_timer_end';
 
+  static Future<void> fetchAndRestoreUserStatsFromFirestore() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final email = prefs.getString(_keyCurrentUserEmail) ?? '';
+      if (email.isEmpty) return;
+
+      final remoteStats = await getUserStatsFromFirestore(email);
+      if (remoteStats != null) {
+        final remoteXp = remoteStats['xp'] as int? ?? 0;
+        final remoteStreak = remoteStats['streak'] as int? ?? 0;
+        final remoteTotal = remoteStats['totalPomodoro'] as int? ?? 0;
+        final remoteToday = remoteStats['todayPomodoro'] as int? ?? 0;
+        final remoteHistory = remoteStats['history'] as Map<String, int>? ?? {};
+        final remoteLastDate = remoteStats['lastDate'] as String? ?? '';
+
+        final localXp = prefs.getInt(_keyXp) ?? 0;
+        final localStreak = prefs.getInt(_keyStreak) ?? 0;
+        final localTotal = prefs.getInt(_keyTotalPomodoro) ?? 0;
+
+        if (remoteXp >= localXp || remoteStreak >= localStreak || remoteTotal >= localTotal) {
+          await prefs.setInt(_keyXp, remoteXp);
+          await prefs.setInt(_keyStreak, remoteStreak);
+          await prefs.setInt(_keyTotalPomodoro, remoteTotal);
+          await prefs.setInt(_keyTodayPomodoro, remoteToday);
+          if (remoteLastDate.isNotEmpty) {
+            await prefs.setString(_keyLastDate, remoteLastDate);
+          }
+          if (remoteHistory.isNotEmpty) {
+            final list = remoteHistory.entries.map((e) => '${e.key}|${e.value}').toList();
+            await prefs.setStringList(_keyPomodoroHistory, list);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching and restoring user stats from Firestore: $e");
+    }
+  }
+
   static Future<void> syncUserStatsWithFirestore() async {
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
-
       final prefs = await SharedPreferences.getInstance();
+      final email = prefs.getString(_keyCurrentUserEmail) ?? '';
+      final name = prefs.getString(_keyCurrentUserName) ?? 'User';
+      if (email.isEmpty) return;
+
+      final docId = email.replaceAll('.', '_');
       final localXp = prefs.getInt(_keyXp) ?? 0;
       final localStreak = prefs.getInt(_keyStreak) ?? 0;
       final totalPomodoro = prefs.getInt(_keyTotalPomodoro) ?? 0;
+      final todayPomodoro = await loadTodayPomodoro();
+      final history = await loadPomodoroHistory();
+      final lastDate = prefs.getString(_keyLastDate) ?? '';
 
-      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+      final statsData = {
+        'email': email,
+        'name': name,
         'xp': localXp,
         'streak': localStreak,
         'totalPomodoro': totalPomodoro,
+        'todayPomodoro': todayPomodoro,
+        'pomodoroHistory': history,
+        'lastPomodoroDate': lastDate,
         'lastSync': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      };
 
+      await FirebaseFirestore.instance.collection('user_stats').doc(docId).set(statsData, SetOptions(merge: true));
+
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set(statsData, SetOptions(merge: true));
+      }
     } catch (e) {
-      // ignore
+      debugPrint("Error syncing user stats to Firestore: $e");
     }
+  }
+
+  static Future<List<Map<String, dynamic>>> getAllUserStatsFromFirestore() async {
+    final registeredUsers = await getAllRegisteredUsers();
+    final Map<String, Map<String, dynamic>> combinedUsersMap = {};
+
+    // 1. Add local registered users first
+    for (final u in registeredUsers) {
+      final email = (u['email'] as String? ?? '').toLowerCase();
+      if (email.isNotEmpty) {
+        combinedUsersMap[email] = {
+          'email': email,
+          'name': u['name'] ?? 'User',
+          'role': u['role'] ?? 'user',
+          'isBlocked': u['isBlocked'] ?? false,
+          'xp': 0,
+          'streak': 0,
+          'totalPomodoro': 0,
+          'todayPomodoro': 0,
+          'history': <String, int>{},
+          'lastDate': '',
+        };
+      }
+    }
+
+    // 2. Fetch from Firestore 'users' collection
+    try {
+      final usersSnapshot = await FirebaseFirestore.instance.collection('users').get();
+      for (final doc in usersSnapshot.docs) {
+        final data = doc.data();
+        final email = (data['email'] as String? ?? '').toLowerCase();
+        if (email.isNotEmpty) {
+          final name = data['name'] ?? 'User';
+          final role = data['role'] ?? (email.contains('admin') ? 'admin' : 'user');
+          final isBlocked = await isUserBlocked(email);
+          final xp = (data['xp'] as num?)?.toInt() ?? 0;
+          final streak = (data['streak'] as num?)?.toInt() ?? 0;
+
+          if (combinedUsersMap.containsKey(email)) {
+            combinedUsersMap[email]!['name'] = name;
+            combinedUsersMap[email]!['role'] = role;
+            combinedUsersMap[email]!['isBlocked'] = isBlocked;
+            if (xp > (combinedUsersMap[email]!['xp'] as int)) combinedUsersMap[email]!['xp'] = xp;
+            if (streak > (combinedUsersMap[email]!['streak'] as int)) combinedUsersMap[email]!['streak'] = streak;
+          } else {
+            combinedUsersMap[email] = {
+              'email': email,
+              'name': name,
+              'role': role,
+              'isBlocked': isBlocked,
+              'xp': xp,
+              'streak': streak,
+              'totalPomodoro': 0,
+              'todayPomodoro': 0,
+              'history': <String, int>{},
+              'lastDate': '',
+            };
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching users from Firestore 'users' collection: $e");
+    }
+
+    // 3. Fetch from Firestore 'user_stats' collection (most detailed stats)
+    try {
+      final statsSnapshot = await FirebaseFirestore.instance.collection('user_stats').get();
+      for (final doc in statsSnapshot.docs) {
+        final fsData = doc.data();
+        final email = (fsData['email'] as String? ?? '').toLowerCase();
+        if (email.isEmpty) continue;
+
+        final name = fsData['name'] as String?;
+        final xp = (fsData['xp'] as num?)?.toInt() ?? 0;
+        final streak = (fsData['streak'] as num?)?.toInt() ?? 0;
+        final totalPomodoro = (fsData['totalPomodoro'] as num?)?.toInt() ?? 0;
+        final todayPomodoro = (fsData['todayPomodoro'] as num?)?.toInt() ?? 0;
+        final lastDate = fsData['lastPomodoroDate'] as String? ?? '';
+
+        Map<String, int> historyMap = {};
+        if (fsData['pomodoroHistory'] is Map) {
+          (fsData['pomodoroHistory'] as Map).forEach((k, v) {
+            historyMap[k.toString()] = (v as num).toInt();
+          });
+        }
+
+        final isBlocked = await isUserBlocked(email);
+
+        if (combinedUsersMap.containsKey(email)) {
+          final existing = combinedUsersMap[email]!;
+          if (name != null && name.isNotEmpty) existing['name'] = name;
+          existing['isBlocked'] = isBlocked;
+          existing['xp'] = xp;
+          existing['streak'] = streak;
+          existing['totalPomodoro'] = totalPomodoro;
+          existing['todayPomodoro'] = todayPomodoro;
+          existing['history'] = historyMap;
+          existing['lastDate'] = lastDate;
+        } else {
+          combinedUsersMap[email] = {
+            'email': email,
+            'name': name ?? email.split('@').first,
+            'role': email.contains('admin') ? 'admin' : 'user',
+            'isBlocked': isBlocked,
+            'xp': xp,
+            'streak': streak,
+            'totalPomodoro': totalPomodoro,
+            'todayPomodoro': todayPomodoro,
+            'history': historyMap,
+            'lastDate': lastDate,
+          };
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching user stats from Firestore 'user_stats' collection: $e");
+    }
+
+    return combinedUsersMap.values.toList();
+  }
+
+  static Future<Map<String, dynamic>?> getUserStatsFromFirestore(String email) async {
+    if (email.isEmpty) return null;
+    try {
+      final docId = email.replaceAll('.', '_');
+      final doc = await FirebaseFirestore.instance.collection('user_stats').doc(docId).get();
+      if (doc.exists && doc.data() != null) {
+        final data = doc.data()!;
+        Map<String, int> historyMap = {};
+        if (data['pomodoroHistory'] is Map) {
+          (data['pomodoroHistory'] as Map).forEach((k, v) {
+            historyMap[k.toString()] = (v as num).toInt();
+          });
+        }
+        return {
+          'email': email,
+          'name': data['name'] ?? 'User',
+          'xp': (data['xp'] as num?)?.toInt() ?? 0,
+          'streak': (data['streak'] as num?)?.toInt() ?? 0,
+          'totalPomodoro': (data['totalPomodoro'] as num?)?.toInt() ?? 0,
+          'todayPomodoro': (data['todayPomodoro'] as num?)?.toInt() ?? 0,
+          'history': historyMap,
+          'lastDate': data['lastPomodoroDate'] ?? '',
+        };
+      }
+    } catch (e) {
+      debugPrint("Error fetching single user stats: $e");
+    }
+    return null;
   }
 
   static Future<void> ensureDefaultAdmin() async {
@@ -68,44 +271,182 @@ class StorageService {
     }
   }
 
-  static Future<bool> isUserBlocked(String email) async {
+  static const String _keyBlacklistedEmails = 'blacklisted_emails';
+
+  static Future<bool> isEmailBlacklisted(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return false;
+
     final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList(_keyBlockedUsers) ?? [];
-    return list.any((e) => e.toLowerCase() == email.toLowerCase());
+    final localList = prefs.getStringList(_keyBlacklistedEmails) ?? [];
+    if (localList.any((e) => e.toLowerCase() == cleanEmail)) return true;
+
+    try {
+      final docId = cleanEmail.replaceAll('.', '_');
+      final doc = await FirebaseFirestore.instance.collection('blacklisted_emails').doc(docId).get();
+      if (doc.exists) {
+        if (!localList.contains(cleanEmail)) {
+          localList.add(cleanEmail);
+          await prefs.setStringList(_keyBlacklistedEmails, localList);
+        }
+        return true;
+      }
+    } catch (e) {
+      debugPrint("Error checking blacklisted email in Firestore: $e");
+    }
+
+    return false;
   }
 
-  static Future<void> blockUser(String email) async {
+  static Future<void> blacklistEmail(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return;
+
     final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList(_keyBlockedUsers) ?? [];
-    if (!list.any((e) => e.toLowerCase() == email.toLowerCase())) {
-      list.add(email);
-      await prefs.setStringList(_keyBlockedUsers, list);
+    final localList = prefs.getStringList(_keyBlacklistedEmails) ?? [];
+    if (!localList.contains(cleanEmail)) {
+      localList.add(cleanEmail);
+      await prefs.setStringList(_keyBlacklistedEmails, localList);
+    }
+
+    try {
+      final docId = cleanEmail.replaceAll('.', '_');
+      await FirebaseFirestore.instance.collection('blacklisted_emails').doc(docId).set({
+        'email': cleanEmail,
+        'blacklistedAt': FieldValue.serverTimestamp(),
+        'reason': 'Deleted by Admin',
+      });
+    } catch (e) {
+      debugPrint("Error saving blacklisted email to Firestore: $e");
     }
   }
 
-  static Future<void> unblockUser(String email) async {
+  static Future<bool> deleteUserAccount(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return false;
+
+    // 1. Blacklist email agar tidak pernah bisa mendaftar kembali
+    await blacklistEmail(cleanEmail);
+
+    // 2. Hapus dari SharedPreferences lokal
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyRegisteredUsers) ?? [];
+    list.removeWhere((item) {
+      final parts = item.split('|');
+      return parts.length >= 2 && parts[1].toLowerCase() == cleanEmail;
+    });
+    await prefs.setStringList(_keyRegisteredUsers, list);
+
+    // 3. Hapus dokumen pengguna dari Firestore (users & user_stats)
+    try {
+      final docId = cleanEmail.replaceAll('.', '_');
+      await FirebaseFirestore.instance.collection('user_stats').doc(docId).delete();
+
+      final userSnap = await FirebaseFirestore.instance
+          .collection('users')
+          .where('email', isEqualTo: cleanEmail)
+          .get();
+
+      for (final doc in userSnap.docs) {
+        await doc.reference.delete();
+      }
+    } catch (e) {
+      debugPrint("Error deleting user docs from Firestore: $e");
+    }
+
+    return true;
+  }
+
+  static Future<bool> isUserBlocked(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return false;
+
     final prefs = await SharedPreferences.getInstance();
     final list = prefs.getStringList(_keyBlockedUsers) ?? [];
-    list.removeWhere((e) => e.toLowerCase() == email.toLowerCase());
+    if (list.any((e) => e.toLowerCase() == cleanEmail)) return true;
+
+    try {
+      final docId = cleanEmail.replaceAll('.', '_');
+      final doc = await FirebaseFirestore.instance.collection('blocked_users').doc(docId).get();
+      if (doc.exists) {
+        if (!list.contains(cleanEmail)) {
+          list.add(cleanEmail);
+          await prefs.setStringList(_keyBlockedUsers, list);
+        }
+        return true;
+      }
+    } catch (_) {}
+
+    return false;
+  }
+
+  static Future<void> blockUser(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyBlockedUsers) ?? [];
+    if (!list.any((e) => e.toLowerCase() == cleanEmail)) {
+      list.add(cleanEmail);
+      await prefs.setStringList(_keyBlockedUsers, list);
+    }
+
+    try {
+      final docId = cleanEmail.replaceAll('.', '_');
+      await FirebaseFirestore.instance.collection('blocked_users').doc(docId).set({
+        'email': cleanEmail,
+        'blockedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> unblockUser(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyBlockedUsers) ?? [];
+    list.removeWhere((e) => e.toLowerCase() == cleanEmail);
     await prefs.setStringList(_keyBlockedUsers, list);
+
+    try {
+      final docId = cleanEmail.replaceAll('.', '_');
+      await FirebaseFirestore.instance.collection('blocked_users').doc(docId).delete();
+    } catch (_) {}
   }
 
   static Future<bool> registerUser({required String name, required String email, required String password}) async {
     await ensureDefaultAdmin();
+    final cleanEmail = email.trim().toLowerCase();
+
+    // Tolak jika email ada di blacklist (telah dihapus oleh admin)
+    if (await isEmailBlacklisted(cleanEmail)) {
+      throw Exception('Email ini telah dihapus oleh Admin dan tidak dapat digunakan untuk mendaftar kembali.');
+    }
+
+    if (await isUserBlocked(cleanEmail)) {
+      throw Exception('Email ini DIBLOKIR oleh Admin.');
+    }
+
     final prefs = await SharedPreferences.getInstance();
     final list = prefs.getStringList(_keyRegisteredUsers) ?? [];
     for (final u in list) {
       final parts = u.split('|');
-      if (parts.length >= 2 && parts[1].toLowerCase() == email.toLowerCase()) return false;
+      if (parts.length >= 2 && parts[1].toLowerCase() == cleanEmail) return false;
     }
-    list.add('$name|$email|$password');
+    list.add('$name|$cleanEmail|$password');
     await prefs.setStringList(_keyRegisteredUsers, list);
     return true;
   }
 
   static Future<String?> loginUser({required String email, required String password}) async {
     await ensureDefaultAdmin();
-    if (await isUserBlocked(email)) {
+    final cleanEmail = email.trim().toLowerCase();
+
+    if (await isEmailBlacklisted(cleanEmail)) {
+      return 'DELETED';
+    }
+    if (await isUserBlocked(cleanEmail)) {
       return 'BLOCKED';
     }
     final prefs = await SharedPreferences.getInstance();
@@ -113,7 +454,7 @@ class StorageService {
     for (final u in list) {
       final parts = u.split('|');
       if (parts.length < 3) continue;
-      if (parts[1].toLowerCase() == email.toLowerCase() && parts[2] == password) {
+      if (parts[1].toLowerCase() == cleanEmail && parts[2] == password) {
         await prefs.setString(_keyCurrentUserName, parts[0]);
         await prefs.setString(_keyCurrentUserEmail, parts[1]);
         return parts[0];
@@ -527,13 +868,44 @@ class StorageService {
   }
 
   static Future<List<String>> loadOwnedMusic() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final docSnap = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
+        if (docSnap.exists && docSnap.data() != null) {
+          final data = docSnap.data() as Map<String, dynamic>;
+          final list = (data['owned_music'] as List?)?.map((e) => e.toString()).toList();
+          if (list != null && list.isNotEmpty) {
+            await saveOwnedMusicLocal(list);
+            return list;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("Error loading owned music from Firestore: $e");
+    }
     final prefs = await SharedPreferences.getInstance();
     return prefs.getStringList(_keyOwnedMusic) ?? [];
   }
 
-  static Future<void> saveOwnedMusic(List<String> titles) async {
+  static Future<void> saveOwnedMusicLocal(List<String> titles) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyOwnedMusic, titles);
+  }
+
+  static Future<void> saveOwnedMusic(List<String> titles) async {
+    await saveOwnedMusicLocal(titles);
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+          'owned_music': titles,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint("Error syncing owned music to Firestore: $e");
+    }
   }
 
   static Future<void> saveSelectedMusic(String music) async {

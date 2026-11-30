@@ -21,7 +21,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool hidePassword = true;
   bool isLoading = false;
 
-  // Inisialisasi Firebase Auth
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
   @override
@@ -32,40 +31,52 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   String? validateEmail(String? value) {
-    if (value == null || value.trim().isEmpty) return 'Email cannot be empty.';
-    final email = value.trim();
-    final regex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-    if (!regex.hasMatch(email)) return 'Format email tidak valid';
+    if (value == null || value.trim().isEmpty) return 'Email tidak boleh kosong.';
+    if (!value.contains('@') || !value.contains('.')) return 'Format email tidak valid.';
     return null;
   }
 
   String? validatePassword(String? value) {
-    if (value == null || value.isEmpty) return 'Password tidak boleh kosong';
+    if (value == null || value.isEmpty) return 'Password tidak boleh kosong.';
     if (value.length < 6) return 'Password minimal 6 karakter.';
     return null;
   }
 
-  void login() async {
+  Future<void> login() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => isLoading = true);
 
+    final emailInput = emailController.text.trim().toLowerCase();
+
     try {
-      // 1. Login menggunakan Firebase Authentication
+      if (await StorageService.isEmailBlacklisted(emailInput)) {
+        setState(() => isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('⚠️ Email ini telah DIHAPUS oleh Admin dan tidak dapat mendaftar/login kembali.'), backgroundColor: Colors.red),
+        );
+        return;
+      }
+
+      if (await StorageService.isUserBlocked(emailInput)) {
+        setState(() => isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('🚫 Akun Anda DIBLOKIR oleh Admin.'), backgroundColor: Colors.red),
+        );
+        return;
+      }
+
       UserCredential userCredential = await _auth.signInWithEmailAndPassword(
-        email: emailController.text.trim(),
+        email: emailInput,
         password: passwordController.text,
       );
 
-      // 2. Ambil nama user dari Firebase
       String name = userCredential.user?.displayName ?? 'User';
 
-      // 3. Update local storage agar UI HomeScreen kamu kebaca
       await StorageService.setCurrentUser(
-          name: name,
-          email: emailController.text.trim()
+        name: name,
+        email: emailInput,
       );
 
-      // 3b. Sinkronkan statistik & daily login streak ke Firestore
       await StorageService.syncUserStatsWithFirestore();
 
       if (!mounted) return;
@@ -75,9 +86,7 @@ class _LoginScreenState extends State<LoginScreen> {
         SnackBar(content: Text('Welcome, $name! 👋'), backgroundColor: AppTheme.darkTeal),
       );
 
-      // 4. Cek apakah admin (melalui Firestore role atau email admin)
       bool isAdmin = false;
-      final emailInput = emailController.text.trim().toLowerCase();
       try {
         DocumentSnapshot userDoc = await FirebaseFirestore.instance
             .collection('users')
@@ -89,33 +98,24 @@ class _LoginScreenState extends State<LoginScreen> {
             isAdmin = true;
           }
         }
-      } catch (_) {}
-
-      if (emailInput == 'admin@fokusin.app' || emailInput.contains('admin')) {
-        isAdmin = true;
+      } catch (e) {
+        debugPrint("Error checking admin role: $e");
       }
 
-      if (!mounted) return;
-
-      if (isAdmin) {
+      if (emailInput == 'admin@fokusin.app' || isAdmin) {
         Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminDashboardScreen()));
       } else {
         Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const BottomNav()));
       }
-
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       setState(() => isLoading = false);
 
       String message = 'Terjadi kesalahan.';
       if (e.code == 'user-not-found') {
-        message = 'Akun tidak ditemukan. Silakan register.';
+        message = 'Email belum terdaftar.';
       } else if (e.code == 'wrong-password') {
-        message = 'Password salah. Silakan coba lagi.';
-      } else if (e.code == 'invalid-email') {
-        message = 'Format email tidak valid.';
-      } else if (e.code == 'user-disabled') {
-        message = 'Akun ini telah dinonaktifkan.';
+        message = 'Password salah.';
       } else if (e.code == 'invalid-credential') {
         message = 'Email atau password salah.';
       }
@@ -130,12 +130,6 @@ class _LoginScreenState extends State<LoginScreen> {
         SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
       );
     }
-  }
-
-  void loginWithGoogle() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Fitur Google Sign-In akan segera hadir!'), backgroundColor: Colors.orange),
-    );
   }
 
   void showMessage(String message) {
@@ -218,16 +212,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         : const Text('LOGIN'),
                   ),
                 ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(child: Divider(color: AppTheme.border, thickness: 1.5)),
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('atau', style: TextStyle(color: AppTheme.txtGrey, fontSize: 13))),
-                    Expanded(child: Divider(color: AppTheme.border, thickness: 1.5)),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                _GoogleButton(onPressed: isLoading ? null : loginWithGoogle, text: 'Continue with Google'),
                 const SizedBox(height: 25),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -242,44 +226,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _GoogleButton extends StatelessWidget {
-  final VoidCallback? onPressed;
-  final String text;
-  const _GoogleButton({required this.onPressed, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 54,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: AppTheme.txt,
-          backgroundColor: AppTheme.card,
-          side: BorderSide(color: AppTheme.border, width: 1.5),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Image.asset(
-              'assets/images/google_logo.png',
-              width: 24,
-              height: 24,
-              errorBuilder: (context, error, stackTrace) {
-                return const Icon(Icons.g_mobiledata, size: 30, color: Color(0xFF4285F4));
-              },
-            ),
-            const SizedBox(width: 8),
-            Text(text, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppTheme.txt)),
-          ],
         ),
       ),
     );

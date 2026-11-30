@@ -196,6 +196,7 @@ Jawab HANYA dalam format JSON valid berikut tanpa tanda backtick markdown:
     required int currentStreak,
     required int totalXp,
     required Map<String, int> weekHistory,
+    String userName = 'User',
   }) async {
     final apiKey = await _getApiKey();
 
@@ -211,9 +212,10 @@ Jawab HANYA dalam format JSON valid berikut tanpa tanda backtick markdown:
 
       final prompt = '''
 Kamu adalah Evaluator Kinerja AI untuk aplikasi produktivitas Fokusin.
-Tugasmu adalah memberikan evaluasi analitis dan objektif mengenai kinerja fokus pengguna minggu ini.
+Tugasmu adalah memberikan evaluasi analitis dan objektif mengenai kinerja fokus pengguna bernama "$userName" minggu ini.
 
-Data Kinerja Minggu Ini:
+Data Kinerja Minggu Ini untuk $userName:
+- Nama Pengguna: $userName
 - Total Sesi Pomodoro Minggu Ini: $totalWeek
 - Rata-rata Sesi per Hari: ${averageDaily.toStringAsFixed(1)}
 - Hari Terbaik: $bestDayName ($bestDayCount sesi)
@@ -221,14 +223,15 @@ Data Kinerja Minggu Ini:
 - Total XP Terkumpul: $totalXp
 - Detail Riwayat Harian: $weekHistory
 
+Berikan evaluasi yang hangat, personal, dan mendukung untuk $userName.
 Kembalikan HANYA format JSON berikut (tanpa markdown backtick ```json):
 {
   "score": 85,
   "grade": "A",
-  "summary": "Ringkasan evaluasi produktivitas dalam 2 kalimat.",
+  "summary": "Ringkasan evaluasi produktivitas dalam 2 kalimat khusus untuk $userName.",
   "strengths": ["Poin kelebihan 1", "Poin kelebihan 2"],
   "improvements": ["Poin area perbaikan 1", "Poin area perbaikan 2"],
-  "advice": "Rekomendasi tindakan nyata untuk meningkatkan produktivitas minggu depan."
+  "advice": "Rekomendasi tindakan nyata untuk $userName meningkatkan produktivitas minggu depan."
 }
 ''';
 

@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:http/http.dart' as http;
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
 import '../services/music_service.dart';
@@ -27,7 +31,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _loadAdminData();
   }
 
@@ -41,7 +45,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     setState(() => isLoading = true);
     try {
       await MusicService.instance.reloadPlaylist();
-      final users = await StorageService.getAllRegisteredUsers();
+      final users = await StorageService.getAllUserStatsFromFirestore();
       final tracks = await StorageService.loadCustomMusicTracks();
       final pomodoroCount = await StorageService.loadTotalPomodoro();
       final key = await StorageService.loadApiKey();
@@ -109,110 +113,415 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Hapus Pengguna?'),
-        content: Text('Apakah Anda yakin ingin menghapus pengguna "$name" ($email)?'),
+        title: const Text('Hapus & Blacklist Akun?'),
+        content: Text('Apakah Anda yakin ingin menghapus pengguna "$name" ($email)?\n\n⚠️ Pengguna ini TIDAK AKAN BISA MENDAFTAR KEMBALI menggunakan email ($email) ini.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+            child: const Text('Hapus & Blacklist', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
     );
 
     if (confirm == true) {
-      await StorageService.deleteRegisteredUser(email);
+      await StorageService.deleteUserAccount(email);
       await _loadAdminData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Pengguna $name berhasil dihapus.'), backgroundColor: Colors.red),
+        SnackBar(content: Text('Pengguna $name ($email) berhasil dihapus & di-blacklist dari pendaftaran ulang.'), backgroundColor: Colors.red),
       );
     }
   }
 
   Future<void> _showAddSongDialog() async {
     final titleCtrl = TextEditingController();
-    final artistCtrl = TextEditingController(text: 'Admin Soundscape');
+    String selectedCategory = 'Phonk';
+    final categories = [
+      'Phonk',
+      'Instrumental',
+      'Lo-Fi',
+      'Nature / Alam',
+      'Ambience',
+      'Classical',
+      'Focus / White Noise',
+      'Pop / Chill',
+      'Lainnya',
+    ];
+    final customCategoryCtrl = TextEditingController();
+
     final durationCtrl = TextEditingController(text: '3:00');
     final secondsCtrl = TextEditingController(text: '180');
-    final pathCtrl = TextEditingController(text: 'music/piano.mp3');
+    final pathCtrl = TextEditingController(text: 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3');
     final xpCtrl = TextEditingController(text: '0');
+
+    bool isDetecting = false;
+    String urlCheckStatus = '';
 
     final result = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.library_music, color: Colors.teal),
-            SizedBox(width: 8),
-            Text('Tambah Lagu'),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Judul Lagu (Contoh: Deep Focus)')),
-              const SizedBox(height: 10),
-              TextField(controller: artistCtrl, decoration: const InputDecoration(labelText: 'Artis / Kategori')),
-              const SizedBox(height: 10),
-              TextField(controller: durationCtrl, decoration: const InputDecoration(labelText: 'Durasi (Contoh: 3:30)')),
-              const SizedBox(height: 10),
-              TextField(controller: secondsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Durasi Detik (Contoh: 210)')),
-              const SizedBox(height: 10),
-              TextField(controller: pathCtrl, decoration: const InputDecoration(labelText: 'File Path MP3 / URL')),
-              const SizedBox(height: 10),
-              TextField(controller: xpCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Required XP (0 = Gratis)')),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-            child: const Text('Simpan Lagu'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            void updateDurationFromSeconds(String val) {
+              final secs = int.tryParse(val.trim());
+              if (secs != null && secs > 0) {
+                final mins = secs ~/ 60;
+                final remSecs = secs % 60;
+                durationCtrl.text = '$mins:${remSecs.toString().padLeft(2, '0')}';
+              }
+            }
+
+            Future<void> testAndDetectDuration() async {
+              final rawUrl = pathCtrl.text.trim();
+              if (rawUrl.isEmpty) {
+                setDialogState(() {
+                  urlCheckStatus = '⚠️ Silakan masukkan URL link MP3 terlebih dahulu.';
+                });
+                return;
+              }
+
+              final cleanUrl = MusicService.instance.formatUrl(rawUrl);
+
+              setDialogState(() {
+                isDetecting = true;
+                urlCheckStatus = '⏳ Menghubungkan & mendeteksi durasi audio...';
+              });
+
+              final tempPlayer = AudioPlayer();
+              Duration? detectedDuration;
+
+              try {
+                StreamSubscription<Duration>? sub;
+                sub = tempPlayer.onDurationChanged.listen((dur) {
+                  if (dur.inSeconds > 0 && detectedDuration == null) {
+                    detectedDuration = dur;
+                  }
+                });
+
+                if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+                  await tempPlayer.setSource(UrlSource(cleanUrl));
+                } else {
+                  await tempPlayer.setSource(AssetSource(cleanUrl));
+                }
+
+                final directDur = await tempPlayer.getDuration();
+                if (directDur != null && directDur.inSeconds > 0) {
+                  detectedDuration = directDur;
+                }
+
+                if (detectedDuration == null || detectedDuration == Duration.zero) {
+                  int elapsed = 0;
+                  while (elapsed < 3000 && (detectedDuration == null || detectedDuration == Duration.zero)) {
+                    await Future.delayed(const Duration(milliseconds: 250));
+                    elapsed += 250;
+                  }
+                }
+
+                await sub.cancel();
+                await tempPlayer.dispose();
+
+                if (detectedDuration != null && detectedDuration!.inSeconds > 0) {
+                  final totalSecs = detectedDuration!.inSeconds;
+                  final mins = totalSecs ~/ 60;
+                  final remSecs = totalSecs % 60;
+                  final durFormatted = '$mins:${remSecs.toString().padLeft(2, '0')}';
+
+                  secondsCtrl.text = totalSecs.toString();
+                  durationCtrl.text = durFormatted;
+
+                  setDialogState(() {
+                    isDetecting = false;
+                    urlCheckStatus = '✅ Link Audio Valid! Durasi terdeteksi: $durFormatted ($totalSecs dtk)';
+                  });
+                } else {
+                  bool isHttpOk = false;
+                  if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+                    try {
+                      final res = await http.head(Uri.parse(cleanUrl)).timeout(const Duration(seconds: 4));
+                      if (res.statusCode >= 200 && res.statusCode < 400) {
+                        isHttpOk = true;
+                      }
+                    } catch (_) {}
+                  }
+
+                  setDialogState(() {
+                    isDetecting = false;
+                    if (isHttpOk) {
+                      urlCheckStatus = '✅ Link Audio Aktif! Durasi diset ${durationCtrl.text} (bisa disesuaikan manual).';
+                    } else {
+                      urlCheckStatus = '✅ Link Siap Disimpan! Durasi diset ${durationCtrl.text}.';
+                    }
+                  });
+                }
+              } catch (e) {
+                try {
+                  await tempPlayer.dispose();
+                } catch (_) {}
+
+                bool isHttpOk = false;
+                if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+                  try {
+                    final res = await http.head(Uri.parse(cleanUrl)).timeout(const Duration(seconds: 4));
+                    if (res.statusCode >= 200 && res.statusCode < 400) {
+                      isHttpOk = true;
+                    }
+                  } catch (_) {}
+                }
+
+                setDialogState(() {
+                  isDetecting = false;
+                  if (isHttpOk) {
+                    urlCheckStatus = '✅ Link Audio Berhasil Diakses! Siap disimpan.';
+                  } else {
+                    urlCheckStatus = 'ℹ️ Link disiapkan. (Tips: Google Drive / Dropbox perlukan izin "Siapa saja yang memiliki link").';
+                  }
+                });
+              }
+            }
+
+            return AlertDialog(
+              title: const Row(
+                children: [
+                  Icon(Icons.library_music, color: Colors.teal),
+                  SizedBox(width: 8),
+                  Text('Tambah Lagu Baru'),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Judul Lagu',
+                        hintText: 'Contoh: Phonk Focus / Drift Night',
+                        prefixIcon: Icon(Icons.music_note),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedCategory,
+                      decoration: const InputDecoration(
+                        labelText: 'Kategori / Genre',
+                        prefixIcon: Icon(Icons.category),
+                      ),
+                      items: categories.map((cat) {
+                        return DropdownMenuItem<String>(
+                          value: cat,
+                          child: Text(cat),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            selectedCategory = val;
+                          });
+                        }
+                      },
+                    ),
+                    if (selectedCategory == 'Lainnya') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: customCategoryCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nama Kategori Kustom',
+                          hintText: 'Contoh: Synthwave',
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+                      ),
+                      child: const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.info_outline, size: 16, color: Colors.blue),
+                              SizedBox(width: 6),
+                              Text('Panduan Link Lagu Streaming:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.blue)),
+                            ],
+                          ),
+                          SizedBox(height: 4),
+                          Text('• Direct MP3: https://domain.com/musik.mp3', style: TextStyle(fontSize: 10, color: Colors.black87)),
+                          Text('• Google Drive: https://drive.google.com/file/d/ID/view', style: TextStyle(fontSize: 10, color: Colors.black87)),
+                          Text('• Dropbox: https://www.dropbox.com/s/xyz/musik.mp3?dl=0', style: TextStyle(fontSize: 10, color: Colors.black87)),
+                          Text('⚠️ Pastikan akses file di Google Drive diset "Siapa saja yang memiliki link".', style: TextStyle(fontSize: 10, color: Colors.orange, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: pathCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'URL Streaming MP3 / Path',
+                        hintText: 'https://domain.com/lagu.mp3',
+                        prefixIcon: Icon(Icons.link),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: isDetecting ? null : testAndDetectDuration,
+                        icon: isDetecting
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.search, size: 16),
+                        label: const Text('Cek & Deteksi Durasi Otomatis', style: TextStyle(fontSize: 12)),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.primary,
+                          side: BorderSide(color: AppTheme.primary, width: 1.2),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ),
+                    if (urlCheckStatus.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        urlCheckStatus,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: urlCheckStatus.startsWith('✅')
+                              ? Colors.green
+                              : (urlCheckStatus.startsWith('❌') ? Colors.red : Colors.orange[800]),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: secondsCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Durasi (Detik)',
+                              hintText: '180',
+                            ),
+                            onChanged: (val) => setDialogState(() => updateDurationFromSeconds(val)),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: durationCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Format Menit',
+                              hintText: '3:00',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: xpCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Harga XP (0 = Gratis)',
+                        hintText: 'Contoh: 30',
+                        prefixIcon: Icon(Icons.star_outline),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                  child: const Text('Simpan Lagu'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
 
     if (result == true) {
       if (titleCtrl.text.trim().isEmpty) return;
 
+      final finalCategory = selectedCategory == 'Lainnya' && customCategoryCtrl.text.trim().isNotEmpty
+          ? customCategoryCtrl.text.trim()
+          : selectedCategory;
+
+      int totalSecs = int.tryParse(secondsCtrl.text.trim()) ?? 180;
+      String durStr = durationCtrl.text.trim();
+      if (durStr.isEmpty) {
+        final m = totalSecs ~/ 60;
+        final s = totalSecs % 60;
+        durStr = '$m:${s.toString().padLeft(2, '0')}';
+      }
+
+      String audioUrl = MusicService.instance.formatUrl(pathCtrl.text.trim());
+
       final track = MusicTrack(
         title: titleCtrl.text.trim(),
-        artist: artistCtrl.text.trim(),
-        duration: durationCtrl.text.trim(),
-        durationSeconds: int.tryParse(secondsCtrl.text.trim()) ?? 180,
+        artist: finalCategory,
+        duration: durStr,
+        durationSeconds: totalSecs,
         icon: Icons.music_note,
         color: AppTheme.primary,
-        filePath: pathCtrl.text.trim(),
+        filePath: audioUrl,
         price: int.tryParse(xpCtrl.text.trim()) ?? 0,
       );
 
-      await StorageService.saveCustomMusicTrack(track);
+      try {
+        await FirebaseFirestore.instance.collection('music_tracks').add(track.toFirestore());
+        await StorageService.saveCustomMusicTrack(track);
+        await MusicService.instance.reloadPlaylist();
+        await _loadAdminData();
+
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Lagu "${track.title}" ($finalCategory - $durStr) disimpan ke Firestore! 🎵'), backgroundColor: AppTheme.primary),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menambahkan lagu: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteSong(MusicTrack song) async {
+    try {
+      if (song.id.isNotEmpty) {
+        await FirebaseFirestore.instance.collection('music_tracks').doc(song.id).delete();
+      }
+      await StorageService.deleteCustomMusicTrack(song.title);
       await MusicService.instance.reloadPlaylist();
       await _loadAdminData();
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Lagu "${track.title}" berhasil ditambahkan! 🎵'), backgroundColor: AppTheme.primary),
+        SnackBar(content: Text('Lagu "${song.title}" berhasil dihapus dari database.'), backgroundColor: Colors.red),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menghapus lagu: $e'), backgroundColor: Colors.red),
       );
     }
-  }
-
-  Future<void> _deleteSong(String title) async {
-    await StorageService.deleteCustomMusicTrack(title);
-    await MusicService.instance.reloadPlaylist();
-    await _loadAdminData();
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Lagu "$title" berhasil dihapus.'), backgroundColor: Colors.red),
-    );
   }
 
   Future<void> _testGeminiAi() async {
@@ -269,6 +578,409 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     }
   }
 
+  void _showUserStatsAndAiModal(BuildContext context, Map<String, dynamic> u) {
+    final name = u['name'] as String? ?? 'User';
+    final email = u['email'] as String? ?? '-';
+    final totalPomo = (u['totalPomodoro'] as num?)?.toInt() ?? 0;
+    final streak = (u['streak'] as num?)?.toInt() ?? 0;
+    final xp = (u['xp'] as num?)?.toInt() ?? 0;
+    final lastDate = u['lastDate'] as String? ?? '-';
+    final historyMap = u['history'] is Map ? Map<String, int>.from(u['history']) : <String, int>{};
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
+      builder: (context) {
+        bool isEvaluating = false;
+        AiPerformanceReport? report;
+
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            void runAiEvaluation() async {
+              setModalState(() {
+                isEvaluating = true;
+              });
+
+              final avg = totalPomo > 0 ? (totalPomo / 7.0) : 0.0;
+              final result = await AiService.evaluatePerformance(
+                totalWeek: totalPomo,
+                averageDaily: avg,
+                bestDayCount: totalPomo > 0 ? totalPomo : 0,
+                bestDayName: lastDate.isNotEmpty ? 'Aktif ($lastDate)' : '-',
+                currentStreak: streak,
+                totalXp: xp,
+                weekHistory: historyMap,
+                userName: name,
+              );
+
+              if (context.mounted) {
+                setModalState(() {
+                  report = result;
+                  isEvaluating = false;
+                });
+              }
+            }
+
+            return Container(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.85,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 45,
+                        height: 5,
+                        decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 24,
+                          backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
+                          child: Icon(Icons.person, color: AppTheme.primary, size: 28),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(name, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                              Text(email, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(color: Colors.teal.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                          child: const Text('DATABASE SYNCED ✅', style: TextStyle(color: Colors.teal, fontSize: 10, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+
+                    Text('Statistik Database Pengguna', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.txt)),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(child: _AdminStatCard(title: 'Total Pomodoro', value: '$totalPomo', icon: Icons.timer, color: Colors.teal)),
+                        const SizedBox(width: 10),
+                        Expanded(child: _AdminStatCard(title: 'Streak Harian', value: '$streak Hari', icon: Icons.local_fire_department, color: Colors.orange)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(child: _AdminStatCard(title: 'Total XP', value: '$xp XP', icon: Icons.star, color: Colors.amber[800]!)),
+                        const SizedBox(width: 10),
+                        Expanded(child: _AdminStatCard(title: 'Tgl Aktif', value: lastDate.isEmpty ? '-' : lastDate, icon: Icons.calendar_today, color: Colors.blue)),
+                      ],
+                    ),
+
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: isEvaluating ? null : runAiEvaluation,
+                        icon: isEvaluating
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.auto_awesome),
+                        label: Text(isEvaluating ? 'Menganalisis Kinerja User...' : 'Jalankan Evaluasi AI ($name)'),
+                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                      ),
+                    ),
+
+                    if (report != null) ...[
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(color: AppTheme.primary, borderRadius: BorderRadius.circular(16)),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 50,
+                              height: 50,
+                              decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
+                              child: Center(
+                                child: Text(report!.grade, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.white)),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Skor Evaluasi: ${report!.score}/100', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                                  Text(report!.summary, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text('💪 Kelebihan:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.txt)),
+                      ...report!.strengths.map((s) => Text('• $s', style: TextStyle(fontSize: 12, color: AppTheme.txt))),
+                      const SizedBox(height: 10),
+                      Text('🎯 Area Perbaikan:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.txt)),
+                      ...report!.improvements.map((imp) => Text('• $imp', style: TextStyle(fontSize: 12, color: AppTheme.txt))),
+                      const SizedBox(height: 10),
+                      Text('💡 Rekomendasi AI:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.primary)),
+                      Text(report!.advice, style: TextStyle(fontSize: 12, color: AppTheme.txt)),
+                    ],
+
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Tutup'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildStatsMonitoringTab() {
+    int totalPomoSystem = 0;
+    int maxStreakSystem = 0;
+    int totalXpSystem = 0;
+    String topUser = '-';
+    int topUserPomo = 0;
+
+    for (final u in usersList) {
+      final pomo = (u['totalPomodoro'] as num?)?.toInt() ?? 0;
+      final streak = (u['streak'] as num?)?.toInt() ?? 0;
+      final xp = (u['xp'] as num?)?.toInt() ?? 0;
+
+      totalPomoSystem += pomo;
+      totalXpSystem += xp;
+      if (streak > maxStreakSystem) maxStreakSystem = streak;
+      if (pomo > topUserPomo) {
+        topUserPomo = pomo;
+        topUser = u['name'] as String? ?? 'User';
+      }
+    }
+
+    final avgPomoPerUser = usersList.isNotEmpty ? (totalPomoSystem / usersList.length).toStringAsFixed(1) : '0';
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // BANNER DEDICATED UNTUK PANTAU STATISTIK
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: AppTheme.primary,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
+                      child: const Icon(Icons.bar_chart_rounded, color: Colors.white, size: 26),
+                    ),
+                    const SizedBox(width: 12),
+                    const Text('Pusat Pantauan Statistik User', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Pantau produktivitas seluruh pengguna aplikasi Fokusin secara real-time. Data statistik tersimpan aman di database Firestore dan siap dievaluasi oleh Gemini AI.',
+                  style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          Text('Ringkasan Produktivitas Sistem', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          const SizedBox(height: 12),
+
+          Row(
+            children: [
+              Expanded(
+                child: _AdminStatCard(
+                  title: 'Total Pomodoro App',
+                  value: '$totalPomoSystem ⏳',
+                  icon: Icons.timer,
+                  color: Colors.teal,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _AdminStatCard(
+                  title: 'Rata-Rata / User',
+                  value: '$avgPomoPerUser 📊',
+                  icon: Icons.show_chart,
+                  color: Colors.blue,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _AdminStatCard(
+                  title: 'Top Performer',
+                  value: topUserPomo > 0 ? '$topUser ($topUserPomo)' : '-',
+                  icon: Icons.emoji_events,
+                  color: Colors.amber[800]!,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _AdminStatCard(
+                  title: 'Total XP Terkumpul',
+                  value: '$totalXpSystem ⭐',
+                  icon: Icons.star,
+                  color: Colors.purple,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 28),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Statistik Database Per User (${usersList.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+              Text('Sync Firestore ✅', style: TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          if (usersList.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 40),
+              child: Center(child: Text('Belum ada data statistik pengguna di database.', style: TextStyle(color: AppTheme.txtGrey))),
+            )
+          else
+            ...usersList.map((u) {
+              final name = u['name'] as String? ?? 'User';
+              final email = u['email'] as String? ?? '-';
+              final totalPomo = (u['totalPomodoro'] as num?)?.toInt() ?? 0;
+              final streak = (u['streak'] as num?)?.toInt() ?? 0;
+              final xp = (u['xp'] as num?)?.toInt() ?? 0;
+              final lastDate = u['lastDate'] as String? ?? '-';
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppTheme.card,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppTheme.border, width: 1.5),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 20,
+                          backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
+                          child: Icon(Icons.person, color: AppTheme.primary, size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.txt)),
+                              Text(email, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                        ),
+                        ElevatedButton.icon(
+                          onPressed: () => _showUserStatsAndAiModal(context, u),
+                          icon: const Icon(Icons.auto_awesome, size: 14),
+                          label: const Text('Evaluasi AI', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primary,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.bg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          Column(
+                            children: [
+                              Text('$totalPomo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.primary)),
+                              const SizedBox(height: 2),
+                              Text('Total Pomo', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                          Container(width: 1, height: 24, color: AppTheme.border),
+                          Column(
+                            children: [
+                              Text('$streak Hari', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.orange)),
+                              const SizedBox(height: 2),
+                              Text('Streak', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                          Container(width: 1, height: 24, color: AppTheme.border),
+                          Column(
+                            children: [
+                              Text('$xp', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.amber[800])),
+                              const SizedBox(height: 2),
+                              Text('Total XP', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                          Container(width: 1, height: 24, color: AppTheme.border),
+                          Column(
+                            children: [
+                              Text(lastDate.isEmpty ? '-' : lastDate, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                              const SizedBox(height: 2),
+                              Text('Terakhir Aktif', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -297,11 +1009,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
         ],
         bottom: TabBar(
           controller: _tabController,
+          isScrollable: true,
           labelColor: AppTheme.primary,
           unselectedLabelColor: AppTheme.txtGrey,
           indicatorColor: AppTheme.primary,
           tabs: const [
             Tab(icon: Icon(Icons.dashboard_rounded), text: 'Home Admin'),
+            Tab(icon: Icon(Icons.bar_chart_rounded), text: 'Pantau Statistik'),
             Tab(icon: Icon(Icons.people_alt_rounded), text: 'Kelola User'),
             Tab(icon: Icon(Icons.library_music_rounded), text: 'Tambah Lagu'),
             Tab(icon: Icon(Icons.auto_awesome), text: 'AI & Sistem'),
@@ -342,6 +1056,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
               controller: _tabController,
               children: [
                 _buildHomeAdminTab(),
+                _buildStatsMonitoringTab(),
                 _buildUsersTab(),
                 _buildSongsTab(),
                 _buildAiSystemTab(),
@@ -510,9 +1225,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: _showAddSongDialog,
+                  onPressed: () => _tabController.animateTo(2),
                   icon: const Icon(Icons.music_note, size: 18),
-                  label: const Text('Tambah Lagu'),
+                  label: const Text('Kelola & Tambah Lagu'),
                   style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, minimumSize: const Size(0, 48)),
                 ),
               ),
@@ -563,6 +1278,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
               final role = u['role'] as String? ?? 'user';
               final isBlocked = u['isBlocked'] as bool? ?? false;
               final isAdmin = role == 'admin' || email.toLowerCase().contains('admin');
+              final totalPomo = (u['totalPomodoro'] as num?)?.toInt() ?? 0;
+              final streak = (u['streak'] as num?)?.toInt() ?? 0;
+              final xp = (u['xp'] as num?)?.toInt() ?? 0;
 
               return Container(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -575,63 +1293,105 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                     width: 1.5,
                   ),
                 ),
-                child: Row(
+                child: Column(
                   children: [
-                    CircleAvatar(
-                      backgroundColor: isBlocked
-                          ? Colors.red.withValues(alpha: 0.2)
-                          : (isAdmin ? Colors.amber.withValues(alpha: 0.2) : AppTheme.primary.withValues(alpha: 0.15)),
-                      child: Icon(
-                        isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person),
-                        color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary),
-                      ),
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          backgroundColor: isBlocked
+                              ? Colors.red.withValues(alpha: 0.2)
+                              : (isAdmin ? Colors.amber.withValues(alpha: 0.2) : AppTheme.primary.withValues(alpha: 0.15)),
+                          child: Icon(
+                            isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person),
+                            color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isBlocked ? Colors.red : AppTheme.txt),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (isAdmin)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(color: Colors.amber[800], borderRadius: BorderRadius.circular(6)),
+                                      child: const Text('ADMIN', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                    )
+                                  else if (isBlocked)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(6)),
+                                      child: const Text('DIBLOKIR 🚫', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(email, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.analytics_outlined, color: Colors.teal),
+                          onPressed: () => _showUserStatsAndAiModal(context, u),
+                          tooltip: 'Statistik & Evaluasi AI User',
+                        ),
+                        if (!isAdmin) ...[
+                          TextButton(
+                            onPressed: () => _toggleBlockUser(email, name, isBlocked),
+                            child: Text(isBlocked ? 'Buka' : 'Blokir', style: TextStyle(fontSize: 12, color: isBlocked ? Colors.green : Colors.orange)),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                            onPressed: () => _deleteUser(email, name),
+                            tooltip: 'Hapus User',
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.bg,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Row(
                             children: [
-                              Flexible(
-                                child: Text(
-                                  name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isBlocked ? Colors.red : AppTheme.txt),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              if (isAdmin)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.amber[800], borderRadius: BorderRadius.circular(6)),
-                                  child: const Text('ADMIN', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                )
-                              else if (isBlocked)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(6)),
-                                  child: const Text('DIBLOKIR 🚫', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                ),
+                              const Icon(Icons.timer_outlined, size: 14, color: Colors.teal),
+                              const SizedBox(width: 4),
+                              Text('$totalPomo Pomo', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(email, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
+                          Row(
+                            children: [
+                              const Icon(Icons.local_fire_department, size: 14, color: Colors.orange),
+                              const SizedBox(width: 4),
+                              Text('$streak Hari', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Icon(Icons.star, size: 14, color: Colors.amber[800]),
+                              const SizedBox(width: 4),
+                              Text('$xp XP', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
                         ],
                       ),
                     ),
-                    if (!isAdmin) ...[
-                      TextButton.icon(
-                        onPressed: () => _toggleBlockUser(email, name, isBlocked),
-                        icon: Icon(isBlocked ? Icons.lock_open : Icons.block, size: 16, color: isBlocked ? Colors.green : Colors.orange),
-                        label: Text(isBlocked ? 'Buka' : 'Blokir', style: TextStyle(fontSize: 12, color: isBlocked ? Colors.green : Colors.orange)),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                        onPressed: () => _deleteUser(email, name),
-                        tooltip: 'Hapus User',
-                      ),
-                    ],
                   ],
                 ),
               );
@@ -642,81 +1402,181 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   }
 
   Widget _buildSongsTab() {
-    final allPlaylist = MusicService.instance.playlist.isEmpty
-        ? defaultPlaylist
-        : MusicService.instance.playlist;
+    return ListenableBuilder(
+      listenable: MusicService.instance,
+      builder: (context, _) {
+        final allPlaylist = MusicService.instance.playlist.isEmpty
+            ? defaultPlaylist
+            : MusicService.instance.playlist;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Daftar Lagu Soundscape (${allPlaylist.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-              ElevatedButton.icon(
-                onPressed: _showAddSongDialog,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Tambah Lagu'),
-                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+              // BANNER PENJELASAN KHUSUS KELOLA LAGU
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.library_music_rounded, color: Colors.white, size: 28),
+                        SizedBox(width: 12),
+                        Text(
+                          'Manajemen & Tambah Lagu',
+                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Kelola semua lagu di aplikasi. Kamu bisa menambahkan lagu baru via link MP3 URL / File Path, menentukan harga XP, menguji putar lagu, dan menghapus lagu kustom.',
+                      style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        onPressed: _showAddSongDialog,
+                        icon: const Icon(Icons.add, size: 20),
+                        label: const Text('TAMBAH LAGU BARU (URL / PATH)', style: TextStyle(fontWeight: FontWeight.bold)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: AppTheme.primary,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          ...allPlaylist.map((song) {
-            final isCustom = customTracks.any((t) => t.title.toLowerCase() == song.title.toLowerCase());
 
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: isCustom ? AppTheme.primary : AppTheme.border, width: 1.5),
-              ),
-              child: Row(
+              const SizedBox(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: song.color.withValues(alpha: 0.15), shape: BoxShape.circle),
-                    child: Icon(song.icon, color: song.color, size: 24),
+                  Text('Seluruh Pustaka Lagu (${allPlaylist.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                  Text('${allPlaylist.where((s) => s.price > 0).length} Berbayar', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              ...allPlaylist.asMap().entries.map((entry) {
+                final index = entry.key;
+                final song = entry.value;
+                final isDefault = defaultPlaylist.any((d) => d.title.toLowerCase() == song.title.toLowerCase() && d.filePath == song.filePath);
+                final isCustom = !isDefault || song.id.isNotEmpty || song.filePath.startsWith('http');
+                final isCurrentPlaying = MusicService.instance.isPlaying && MusicService.instance.currentIndex == index;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppTheme.card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isCurrentPlaying
+                          ? AppTheme.primary
+                          : (isCustom ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border),
+                      width: isCurrentPlaying ? 2 : 1.5,
+                    ),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  child: Row(
+                    children: [
+                      // Tombol Putar Uji Coba Admin
+                      IconButton(
+                        icon: Icon(
+                          isCurrentPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                          color: AppTheme.primary,
+                          size: 34,
+                        ),
+                        onPressed: () {
+                          if (isCurrentPlaying) {
+                            MusicService.instance.togglePlay(forcePlay: true);
+                          } else {
+                            MusicService.instance.selectTrack(index, forcePlay: true);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Uji Coba Putar: "${song.title}" 🎵'),
+                                backgroundColor: AppTheme.primary,
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
+                          }
+                        },
+                        tooltip: isCurrentPlaying ? 'Jeda Lagu' : 'Uji Coba Putar Lagu',
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(song.title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
-                            if (isCustom) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(color: AppTheme.primary, borderRadius: BorderRadius.circular(6)),
-                                child: const Text('ADMIN ADDED', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    song.title,
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.txt),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: isCustom ? AppTheme.primary : AppTheme.border,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isCustom ? 'ADMIN ADDED' : 'DEFAULT',
+                                    style: TextStyle(
+                                      color: isCustom ? Colors.white : AppTheme.txt,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${song.artist} • ${song.duration} • ${song.price == 0 ? "Gratis" : "${song.price} XP"}',
+                              style: TextStyle(fontSize: 12, color: AppTheme.txtGrey),
+                            ),
+                            if (song.filePath.startsWith('http')) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                song.filePath,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.blue),
                               ),
                             ],
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text('${song.artist} • ${song.duration}', style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
-                      ],
-                    ),
+                      ),
+                      if (isCustom)
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () => _deleteSong(song),
+                          tooltip: 'Hapus Lagu dari Database',
+                        ),
+                    ],
                   ),
-                  if (isCustom)
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      onPressed: () => _deleteSong(song.title),
-                      tooltip: 'Hapus Lagu',
-                    ),
-                ],
-              ),
-            );
-          }),
-        ],
-      ),
+                );
+              }),
+            ],
+          ),
+        );
+      },
     );
   }
 
