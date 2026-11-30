@@ -37,7 +37,6 @@ flutter:
     - .env
     - assets/images/
     - assets/music/
-    - assets/icon/
     - assets/sounds/
 
 # Konfigurasi untuk mengganti ikon aplikasi

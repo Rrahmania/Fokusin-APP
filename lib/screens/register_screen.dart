@@ -153,7 +153,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               children: [
                 Center(
                   child: Image.asset(
-                    'assets/images/fokus.png',
+                    'assets/images/fokusin.png',
                     width: 130,
                     height: 130,
                     fit: BoxFit.contain,
