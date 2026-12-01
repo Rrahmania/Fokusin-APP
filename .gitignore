@@ -52,9 +52,6 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Firebase Config
-android/app/google-services.json
-
 # Android Signing (Untuk rilis nanti)
 *.jks
 *.keystore
