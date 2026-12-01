@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:math';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
+import '../models/gang_model.dart'; // PENTING: Import model yang baru
 import 'gang_timer_screen.dart';
+import 'gang_chat_screen.dart';
 
 class GangScreen extends StatefulWidget {
   const GangScreen({super.key});
@@ -11,81 +14,9 @@ class GangScreen extends StatefulWidget {
   State<GangScreen> createState() => _GangScreenState();
 }
 
-class GangData {
-  String id;
-  String name;
-  String description;
-  String purpose;
-  String leader;
-  int target;
-  int completed;
-  int focusDuration;
-  int durationDays;
-  String gangType;
-  List<String> members;
-  List<String> pendingMembers;
-  List<String> friends;
-
-  GangData({
-    this.id = '',
-    required this.name,
-    required this.description,
-    required this.purpose,
-    required this.leader,
-    this.target = 10,
-    this.completed = 0,
-    this.focusDuration = 25,
-    this.durationDays = 7,
-    this.gangType = 'weekly',
-    List<String>? members,
-    List<String>? pendingMembers,
-    List<String>? friends,
-  })  : members = members ?? [],
-        pendingMembers = pendingMembers ?? [],
-        friends = friends ?? [];
-
-  factory GangData.fromFirestore(Map<String, dynamic> data, String docId) {
-    return GangData(
-      id: docId,
-      name: data['name'] ?? '',
-      description: data['description'] ?? '',
-      purpose: data['purpose'] ?? 'Belajar',
-      leader: data['leader'] ?? '',
-      target: (data['target'] as num?)?.toInt() ?? 10,
-      completed: (data['completed'] as num?)?.toInt() ?? 0,
-      focusDuration: (data['focusDuration'] as num?)?.toInt() ?? 25,
-      durationDays: (data['durationDays'] as num?)?.toInt() ?? 7,
-      gangType: data['gangType'] ?? 'weekly',
-      members: (data['members'] as List?)?.map((e) => e.toString()).toList() ?? [],
-      pendingMembers: (data['pendingMembers'] as List?)?.map((e) => e.toString()).toList() ?? [],
-      friends: (data['friends'] as List?)?.map((e) => e.toString()).toList() ?? [],
-    );
-  }
-
-  Map<String, dynamic> toMap() {
-    return {
-      'name': name,
-      'description': description,
-      'purpose': purpose,
-      'leader': leader,
-      'target': target,
-      'completed': completed,
-      'focusDuration': focusDuration,
-      'durationDays': durationDays,
-      'gangType': gangType,
-      'members': members,
-      'pendingMembers': pendingMembers,
-      'friends': friends,
-      'updated_at': FieldValue.serverTimestamp(),
-    };
-  }
-}
-
 class _GangScreenState extends State<GangScreen> {
   String currentUser = 'User';
-  final Set<String> sentRequests = {};
   int selectedTab = 0;
-  bool _isSeeding = false;
 
   @override
   void initState() {
@@ -96,124 +27,64 @@ class _GangScreenState extends State<GangScreen> {
   Future<void> _loadCurrentUser() async {
     final name = await StorageService.getCurrentUserName();
     if (mounted) {
-      setState(() {
-        currentUser = name;
-      });
+      setState(() => currentUser = name);
+      _updateOnlineStatus(true);
     }
   }
 
-  Future<void> _ensureDefaultGangs(List<DocumentSnapshot> docs) async {
-    if (docs.isEmpty && !_isSeeding) {
-      _isSeeding = true;
-      try {
-        final defaultGangs = [
-          {
-            'name': 'Focus Squad',
-            'description': 'Belajar bersama agar lebih konsisten.',
-            'purpose': 'Belajar',
-            'leader': 'Rahmania',
-            'members': ['Rahmania', 'Andina', 'Fathur', 'Rahma'],
-            'pendingMembers': ['Dina'],
-            'friends': ['Andina', 'Fathur', 'Rahma'],
-            'completed': 6,
-            'target': 10,
-            'focusDuration': 25,
-            'gangType': 'weekly',
-            'durationDays': 7,
-            'created_at': FieldValue.serverTimestamp(),
-          },
-          {
-            'name': 'Productivity Club',
-            'description': 'Saling mendukung untuk menyelesaikan pekerjaan.',
-            'purpose': 'Bekerja',
-            'leader': 'Andina',
-            'members': ['Andina', 'Rahmania'],
-            'pendingMembers': [],
-            'friends': ['Andina'],
-            'completed': 3,
-            'target': 8,
-            'focusDuration': 45,
-            'gangType': 'one-time',
-            'durationDays': 1,
-            'created_at': FieldValue.serverTimestamp(),
-          },
-        ];
-
-        for (var gang in defaultGangs) {
-          await FirebaseFirestore.instance.collection('gangs').add(gang);
-        }
-      } catch (e) {
-        debugPrint('Error seeding default gangs: $e');
-      } finally {
-        _isSeeding = false;
-      }
-    }
-  }
-
-  Future<void> _saveGang(GangData gang) async {
+  // Update status online
+  Future<void> _updateOnlineStatus(bool isOnline) async {
+    if (currentUser.isEmpty || currentUser == 'User') return;
     try {
-      if (gang.id.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('gangs').doc(gang.id).update(gang.toMap());
+      final gangs = await FirebaseFirestore.instance.collection('gangs').where('members', arrayContains: currentUser).get();
+      for (var doc in gangs.docs) {
+        await doc.reference.update({
+          'memberStatus.$currentUser.isOnline': isOnline,
+          'memberStatus.$currentUser.lastActive': FieldValue.serverTimestamp(),
+        });
       }
     } catch (e) {
-      debugPrint('Error updating gang: $e');
+      debugPrint("Error update online: $e");
     }
   }
 
-  Future<void> _deleteGang(String docId) async {
-    try {
-      if (docId.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('gangs').doc(docId).delete();
-      }
-    } catch (e) {
-      debugPrint('Error deleting gang: $e');
-    }
+  @override
+  void dispose() {
+    _updateOnlineStatus(false);
+    super.dispose();
+  }
+
+  String _generateGangCode() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    Random rnd = Random();
+    return String.fromCharCodes(Iterable.generate(6, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
   }
 
   // ================= FUNGSI WHEEL PICKER HARI =================
   Future<int?> _showDayPicker(int currentDays) async {
     int tempSelectedDay = currentDays;
-
     return showModalBottomSheet<int>(
       context: context,
       backgroundColor: AppTheme.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
       builder: (context) {
         return Container(
           height: 350,
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Column(
             children: [
-              Container(
-                width: 45,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: AppTheme.txtGrey.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
+              Container(width: 45, height: 5, decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10))),
               const SizedBox(height: 15),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: Row(
                   children: [
-                    Text(
-                      'Pilih Jumlah Hari',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.txt),
-                    ),
+                    Text('Pilih Jumlah Hari', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.txt)),
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        'Max 365 hari',
-                        style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 11),
-                      ),
+                      decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(20)),
+                      child: Text('Max 365 hari', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 11)),
                     ),
                   ],
                 ),
@@ -222,40 +93,17 @@ class _GangScreenState extends State<GangScreen> {
               Expanded(
                 child: Stack(
                   children: [
-                    Center(
-                      child: Container(
-                        height: 50,
-                        margin: const EdgeInsets.symmetric(horizontal: 40),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
+                    Center(child: Container(height: 50, margin: const EdgeInsets.symmetric(horizontal: 40), decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(12)))),
                     ListWheelScrollView.useDelegate(
-                      itemExtent: 50,
-                      perspective: 0.005,
-                      diameterRatio: 1.2,
-                      physics: const FixedExtentScrollPhysics(),
+                      itemExtent: 50, perspective: 0.005, diameterRatio: 1.2, physics: const FixedExtentScrollPhysics(),
                       controller: FixedExtentScrollController(initialItem: currentDays - 1),
-                      onSelectedItemChanged: (index) {
-                        tempSelectedDay = index + 1;
-                      },
+                      onSelectedItemChanged: (index) => tempSelectedDay = index + 1,
                       childDelegate: ListWheelChildBuilderDelegate(
                         childCount: 365,
                         builder: (context, index) {
                           final day = index + 1;
                           final isSelected = day == tempSelectedDay;
-                          return Center(
-                            child: Text(
-                              '$day Hari',
-                              style: TextStyle(
-                                fontSize: isSelected ? 24 : 20,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                color: isSelected ? AppTheme.primary : AppTheme.txtGrey,
-                              ),
-                            ),
-                          );
+                          return Center(child: Text('$day Hari', style: TextStyle(fontSize: isSelected ? 24 : 20, fontWeight: isSelected ? FontWeight.bold : FontWeight.w500, color: isSelected ? AppTheme.primary : AppTheme.txtGrey)));
                         },
                       ),
                     ),
@@ -266,40 +114,74 @@ class _GangScreenState extends State<GangScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 15),
                 child: Row(
                   children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 50,
-                        child: OutlinedButton(
-                          onPressed: () => Navigator.pop(context, null),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.txt,
-                            side: BorderSide(color: AppTheme.border, width: 1.5),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          ),
-                          child: const Text('Batal'),
-                        ),
-                      ),
-                    ),
+                    Expanded(child: SizedBox(height: 50, child: OutlinedButton(onPressed: () => Navigator.pop(context, null), style: OutlinedButton.styleFrom(foregroundColor: AppTheme.txt, side: BorderSide(color: AppTheme.border, width: 1.5), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), child: const Text('Batal')))),
                     const SizedBox(width: 12),
-                    Expanded(
-                      child: SizedBox(
-                        height: 50,
-                        child: ElevatedButton(
-                          onPressed: () => Navigator.pop(context, tempSelectedDay),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primary,
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          ),
-                          child: const Text('Pilih'),
-                        ),
-                      ),
-                    ),
+                    Expanded(child: SizedBox(height: 50, child: ElevatedButton(onPressed: () => Navigator.pop(context, tempSelectedDay), style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), child: const Text('Pilih')))),
                   ],
                 ),
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  void joinGangByCode() {
+    final codeController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Gabung via Kode'),
+          content: TextField(
+            controller: codeController,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(labelText: 'Kode Gang', hintText: 'Contoh: A1B2C3', prefixIcon: Icon(Icons.key)),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
+            ElevatedButton(
+              onPressed: () async {
+                final code = codeController.text.trim().toUpperCase();
+                if (code.isEmpty) return;
+                Navigator.pop(dialogContext);
+
+                try {
+                  final snapshot = await FirebaseFirestore.instance.collection('gangs').where('gangCode', isEqualTo: code).get();
+                  if (snapshot.docs.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kode Gang tidak ditemukan!'), backgroundColor: Colors.red));
+                    return;
+                  }
+
+                  final doc = snapshot.docs.first;
+                  final gang = GangData.fromFirestore(doc.data(), doc.id);
+
+                  if (gang.expiresAt != null && gang.expiresAt!.isBefore(DateTime.now())) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gang sudah kedaluwarsa!'), backgroundColor: Colors.red));
+                    return;
+                  }
+
+                  if (gang.members.contains(currentUser)) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kamu sudah menjadi anggota Gang ini.')));
+                    return;
+                  }
+
+                  if (!gang.pendingMembers.contains(currentUser)) {
+                    await doc.reference.update({
+                      'pendingMembers': FieldValue.arrayUnion([currentUser])
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permintaan bergabung dikirim ke Leader.')));
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kamu sudah mengirim permintaan.')));
+                  }
+                } catch (e) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+                }
+              },
+              child: const Text('Cari & Gabung'),
+            ),
+          ],
         );
       },
     );
@@ -311,7 +193,6 @@ class _GangScreenState extends State<GangScreen> {
     final targetController = TextEditingController(text: '10');
     final durationController = TextEditingController(text: '25');
 
-    // State lokal untuk Dialog
     int selectedDays = 7;
     String selectedGangType = 'weekly';
     String selectedCategory = 'Belajar';
@@ -327,130 +208,48 @@ class _GangScreenState extends State<GangScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Nama Gang',
-                        hintText: 'Contoh: Study Squad',
-                        prefixIcon: Icon(Icons.groups),
-                      ),
-                    ),
+                    TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama Gang', hintText: 'Contoh: Study Squad', prefixIcon: Icon(Icons.groups))),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: descriptionController,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Deskripsi',
-                        hintText: 'Apa tujuan Gang ini?',
-                        prefixIcon: Icon(Icons.description),
-                      ),
-                    ),
+                    TextField(controller: descriptionController, maxLines: 2, decoration: const InputDecoration(labelText: 'Deskripsi', hintText: 'Apa tujuan Gang ini?', prefixIcon: Icon(Icons.description))),
                     const SizedBox(height: 16),
-                    // DROPDOWN KATEGORI
                     DropdownButtonFormField<String>(
                       value: selectedCategory,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Kategori Gang',
-                        prefixIcon: Icon(Icons.category),
-                      ),
+                      decoration: const InputDecoration(labelText: 'Kategori Gang', prefixIcon: Icon(Icons.category)),
                       items: const [
-                        DropdownMenuItem(value: 'Belajar', child: Text('Belajar', overflow: TextOverflow.ellipsis)),
-                        DropdownMenuItem(value: 'Bekerja', child: Text('Bekerja', overflow: TextOverflow.ellipsis)),
-                        DropdownMenuItem(value: 'Olahraga', child: Text('Olahraga', overflow: TextOverflow.ellipsis)),
-                        DropdownMenuItem(value: 'Hobi', child: Text('Hobi', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'Belajar', child: Text('Belajar')),
+                        DropdownMenuItem(value: 'Bekerja', child: Text('Bekerja')),
+                        DropdownMenuItem(value: 'Olahraga', child: Text('Olahraga')),
+                        DropdownMenuItem(value: 'Hobi', child: Text('Hobi')),
                       ],
-                      onChanged: (val) {
-                        if (val != null) setDialogState(() => selectedCategory = val);
-                      },
+                      onChanged: (val) { if (val != null) setDialogState(() => selectedCategory = val); },
                     ),
                     const SizedBox(height: 16),
-                    // DROPDOWN TIPE GANG
                     DropdownButtonFormField<String>(
                       value: selectedGangType,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Tipe Gang',
-                        prefixIcon: Icon(Icons.timer),
-                      ),
+                      decoration: const InputDecoration(labelText: 'Tipe Gang', prefixIcon: Icon(Icons.timer)),
                       items: const [
-                        DropdownMenuItem(
-                            value: 'weekly',
-                            child: Text('Mingguan (Target Sesi)', overflow: TextOverflow.ellipsis)
-                        ),
-                        DropdownMenuItem(
-                            value: 'daily',
-                            child: Text('Beberapa Hari', overflow: TextOverflow.ellipsis)
-                        ),
-                        DropdownMenuItem(
-                            value: 'one-time',
-                            child: Text('Sekali Selesai (Langsung Bubar)', overflow: TextOverflow.ellipsis)
-                        ),
+                        DropdownMenuItem(value: 'weekly', child: Text('Mingguan (Target Sesi)')),
+                        DropdownMenuItem(value: 'daily', child: Text('Beberapa Hari')),
+                        DropdownMenuItem(value: 'one-time', child: Text('Sekali Selesai (Langsung Bubar)')),
                       ],
-                      onChanged: (val) {
-                        if (val != null) setDialogState(() => selectedGangType = val);
-                      },
+                      onChanged: (val) { if (val != null) setDialogState(() => selectedGangType = val); },
                     ),
                     const SizedBox(height: 16),
-
-                    // INPUT JUMLAH HARI (MUNCUL JIKA 'daily', MENGGUNAKAN PICKER)
                     if (selectedGangType == 'daily') ...[
                       InkWell(
                         onTap: () async {
                           final pickedDays = await _showDayPicker(selectedDays);
-                          if (pickedDays != null) {
-                            setDialogState(() => selectedDays = pickedDays);
-                          }
+                          if (pickedDays != null) setDialogState(() => selectedDays = pickedDays);
                         },
-                        borderRadius: BorderRadius.circular(16),
-                        child: InputDecorator(
-                          decoration: const InputDecoration(
-                            labelText: 'Berapa Hari?',
-                            prefixIcon: Icon(Icons.calendar_month),
-                            helperText: 'Tap untuk memilih (Min 1, Max 365)',
-                          ),
-                          child: Text(
-                            '$selectedDays Hari',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.txt,
-                            ),
-                          ),
-                        ),
+                        child: InputDecorator(decoration: const InputDecoration(labelText: 'Berapa Hari?', prefixIcon: Icon(Icons.calendar_month)), child: Text('$selectedDays Hari')),
                       ),
                       const SizedBox(height: 16),
                     ],
-
-                    // INPUT TARGET SESI
                     if (selectedGangType == 'weekly' || selectedGangType == 'daily') ...[
-                      TextField(
-                        controller: targetController,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: selectedGangType == 'weekly' ? 'Target Sesi Mingguan' : 'Target Sesi Harian',
-                          hintText: 'Contoh: 10',
-                          prefixIcon: const Icon(Icons.flag),
-                          helperText: 'Jumlah sesi fokus yang harus diselesaikan.',
-                        ),
-                      ),
+                      TextField(controller: targetController, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: selectedGangType == 'weekly' ? 'Target Sesi Mingguan' : 'Target Sesi Harian', prefixIcon: const Icon(Icons.flag))),
                       const SizedBox(height: 16),
                     ],
-                    TextField(
-                      controller: durationController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Durasi Fokus (Menit)',
-                        hintText: 'Contoh: 25',
-                        prefixIcon: Icon(Icons.timer),
-                        helperText: 'Durasi timer yang akan digunakan seluruh anggota.',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Sebagai pembuat Gang, kamu otomatis menjadi Leader. Kamu bisa mengubah pengaturan ini nanti.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
+                    TextField(controller: durationController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Durasi Fokus (Menit)', prefixIcon: Icon(Icons.timer))),
                   ],
                 ),
               ),
@@ -461,59 +260,42 @@ class _GangScreenState extends State<GangScreen> {
                     final name = nameController.text.trim();
                     final target = int.tryParse(targetController.text.trim()) ?? 10;
                     final duration = int.tryParse(durationController.text.trim()) ?? 25;
-
-                    if (name.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nama Gang wajib diisi.')));
-                      return;
-                    }
-                    if ((selectedGangType == 'weekly' || selectedGangType == 'daily') && (target <= 0 || target > 100)) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Target sesi harus antara 1 - 100.')));
-                      return;
-                    }
-                    if (duration <= 0 || duration > 1440) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Durasi fokus harus antara 1 - 1440 menit.')));
-                      return;
-                    }
+                    if (name.isEmpty) return;
 
                     Navigator.pop(dialogContext);
-
                     try {
-                      final existing = await FirebaseFirestore.instance.collection('gangs').where('name', isEqualTo: name).get();
-                      if (existing.docs.isNotEmpty) {
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nama Gang sudah digunakan.')));
-                        return;
-                      }
-
-                      int finalTarget = 1;
-                      if (selectedGangType == 'weekly' || selectedGangType == 'daily') {
-                        finalTarget = target;
-                      }
+                      final code = _generateGangCode();
+                      final int daysToAdd = selectedGangType == 'daily' ? selectedDays : (selectedGangType == 'weekly' ? 7 : 1);
+                      final DateTime expiryDate = DateTime.now().add(Duration(days: daysToAdd));
 
                       await FirebaseFirestore.instance.collection('gangs').add({
                         'name': name,
                         'description': descriptionController.text.trim().isEmpty ? 'Komunitas fokus bersama.' : descriptionController.text.trim(),
                         'purpose': selectedCategory,
                         'leader': currentUser,
-                        'target': finalTarget,
+                        'target': selectedGangType == 'one-time' ? 1 : target,
                         'completed': 0,
                         'focusDuration': duration,
                         'gangType': selectedGangType,
-                        'durationDays': selectedGangType == 'daily' ? selectedDays : (selectedGangType == 'weekly' ? 7 : 1),
+                        'durationDays': daysToAdd,
+                        'gangCode': code,
+                        'expiresAt': Timestamp.fromDate(expiryDate),
                         'members': [currentUser],
                         'pendingMembers': [],
                         'friends': [],
+                        'memberStatus': {
+                          currentUser: {'isOnline': true, 'isFocusing': false}
+                        },
                         'created_at': FieldValue.serverTimestamp(),
                       });
 
                       if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gang berhasil dibuat! Kamu adalah Leader 🎉')));
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gang dibuat! Kode: $code')));
                     } catch (e) {
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal membuat Gang: $e'), backgroundColor: Colors.red));
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal: $e'), backgroundColor: Colors.red));
                     }
                   },
-                  child: const Text('Buat Gang'),
+                  child: const Text('Buat'),
                 ),
               ],
             );
@@ -523,6 +305,14 @@ class _GangScreenState extends State<GangScreen> {
     );
   }
 
+  Future<void> _saveGang(GangData gang) async {
+    try {
+      if (gang.id.isNotEmpty) {
+        await FirebaseFirestore.instance.collection('gangs').doc(gang.id).update(gang.toMap());
+      }
+    } catch (e) { debugPrint('Error updating gang: $e'); }
+  }
+
   void addFriend(GangData gang) {
     final controller = TextEditingController();
     showDialog(
@@ -530,38 +320,21 @@ class _GangScreenState extends State<GangScreen> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Tambah Teman'),
-          content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-              labelText: 'Username teman',
-              hintText: 'Contoh: Salsa',
-              prefixIcon: Icon(Icons.person_add_alt_1),
-            ),
-          ),
+          content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Username teman', hintText: 'Contoh: Salsa', prefixIcon: Icon(Icons.person_add_alt_1))),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
             ElevatedButton(
               onPressed: () async {
                 final username = controller.text.trim();
                 if (username.isEmpty) return;
-                if (username.toLowerCase() == currentUser.toLowerCase()) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kamu tidak bisa menambahkan diri sendiri.')));
-                  return;
-                }
-                if (gang.members.any((member) => member.toLowerCase() == username.toLowerCase())) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Teman sudah menjadi anggota Gang.')));
-                  return;
-                }
-
                 if (!gang.friends.contains(username)) gang.friends.add(username);
                 if (!gang.pendingMembers.contains(username)) gang.pendingMembers.add(username);
-
                 Navigator.pop(dialogContext);
                 await _saveGang(gang);
                 if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Permintaan ke $username ditambahkan ke daftar persetujuan Leader.')));
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Permintaan ke $username ditambahkan.')));
               },
-              child: const Text('Kirim Permintaan'),
+              child: const Text('Kirim'),
             ),
           ],
         );
@@ -571,14 +344,12 @@ class _GangScreenState extends State<GangScreen> {
 
   void requestToJoin(GangData gang) async {
     if (gang.members.contains(currentUser)) return;
-    if (gang.pendingMembers.contains(currentUser)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Permintaan kamu sudah dikirim.')));
-      return;
+    if (!gang.pendingMembers.contains(currentUser)) {
+      gang.pendingMembers.add(currentUser);
+      await _saveGang(gang);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Permintaan bergabung dikirim.')));
     }
-    gang.pendingMembers.add(currentUser);
-    await _saveGang(gang);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Permintaan bergabung ke ${gang.name} dikirim ke Leader.')));
   }
 
   bool isLeader(GangData gang) => gang.leader.toLowerCase() == currentUser.toLowerCase();
@@ -588,16 +359,12 @@ class _GangScreenState extends State<GangScreen> {
     gang.pendingMembers.remove(member);
     if (!gang.members.contains(member)) gang.members.add(member);
     await _saveGang(gang);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$member sekarang menjadi anggota Gang.')));
   }
 
   void rejectMember(GangData gang, String member) async {
     if (!isLeader(gang)) return;
     gang.pendingMembers.remove(member);
     await _saveGang(gang);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Permintaan $member ditolak.')));
   }
 
   void removeMember(GangData gang, String member) async {
@@ -607,119 +374,24 @@ class _GangScreenState extends State<GangScreen> {
     await _saveGang(gang);
   }
 
-  void deleteGang(GangData gang) {
-    if (!isLeader(gang)) return;
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Hapus Gang?'),
-        content: Text('Gang "${gang.name}" akan dihapus dari database.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(dialogContext);
-              await _deleteGang(gang.id);
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gang ${gang.name} telah dihapus.')));
-            },
-            child: const Text('Hapus', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-  }
-
   void editFocusDuration(GangData gang, StateSetter setSheetState) {
     final durationController = TextEditingController(text: gang.focusDuration.toString());
-
     showDialog(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Atur Waktu Fokus'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Masukkan durasi fokus (dalam menit):'),
-              const SizedBox(height: 16),
-              TextField(
-                controller: durationController,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Durasi (Menit)',
-                  hintText: 'Contoh: 25',
-                  prefixIcon: Icon(Icons.timer),
-                ),
-              ),
-            ],
-          ),
+          content: TextField(controller: durationController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Durasi (Menit)', prefixIcon: Icon(Icons.timer))),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
             ElevatedButton(
               onPressed: () async {
                 final newDuration = int.tryParse(durationController.text);
-                if (newDuration != null && newDuration > 0 && newDuration <= 1440) {
+                if (newDuration != null && newDuration > 0) {
                   gang.focusDuration = newDuration;
                   setSheetState(() {});
                   Navigator.pop(dialogContext);
                   await _saveGang(gang);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Masukkan angka antara 1 - 1440 menit.'), backgroundColor: Colors.red),
-                  );
-                }
-              },
-              child: const Text('Simpan'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void editTarget(GangData gang, StateSetter setSheetState) {
-    final targetController = TextEditingController(text: gang.target.toString());
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Atur Target Sesi'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Masukkan jumlah sesi fokus yang harus diselesaikan:'),
-              const SizedBox(height: 16),
-              TextField(
-                controller: targetController,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Target Sesi',
-                  hintText: 'Contoh: 10',
-                  prefixIcon: Icon(Icons.flag),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
-            ElevatedButton(
-              onPressed: () async {
-                final newTarget = int.tryParse(targetController.text);
-                if (newTarget != null && newTarget > 0 && newTarget <= 100) {
-                  gang.target = newTarget;
-                  setSheetState(() {});
-                  Navigator.pop(dialogContext);
-                  await _saveGang(gang);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Masukkan angka antara 1 - 100.'), backgroundColor: Colors.red),
-                  );
                 }
               },
               child: const Text('Simpan'),
@@ -739,62 +411,24 @@ class _GangScreenState extends State<GangScreen> {
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
-            void refreshSheet(VoidCallback action) {
-              action();
-              setSheetState(() {});
-            }
+            void refreshSheet(VoidCallback action) { action(); setSheetState(() {}); }
             return SafeArea(
               child: DraggableScrollableSheet(
-                expand: false,
-                initialChildSize: 0.8,
-                maxChildSize: 0.95,
+                expand: false, initialChildSize: 0.85, maxChildSize: 0.95,
                 builder: (context, scrollController) {
                   return ListView(
-                    controller: scrollController,
-                    padding: const EdgeInsets.all(24),
+                    controller: scrollController, padding: const EdgeInsets.all(24),
                     children: [
                       Center(child: Container(width: 42, height: 4, decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(5)))),
                       const SizedBox(height: 24),
-                      Text(gang.name, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                      const SizedBox(height: 8),
                       Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
+                          Expanded(child: Text(gang.name, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AppTheme.txt))),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: gang.gangType == 'one-time'
-                                  ? Colors.orange.withValues(alpha: 0.2)
-                                  : (gang.gangType == 'daily'
-                                  ? Colors.purple.withValues(alpha: 0.2)
-                                  : Colors.blue.withValues(alpha: 0.2)),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              gang.gangType == 'one-time'
-                                  ? 'SEKALI SELESAI'
-                                  : (gang.gangType == 'daily'
-                                  ? '${gang.durationDays} HARI'
-                                  : 'MINGGUAN'),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: gang.gangType == 'one-time'
-                                    ? Colors.orange[800]
-                                    : (gang.gangType == 'daily' ? Colors.purple[800] : Colors.blue[800]),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              'Kategori: ${gang.purpose}',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+                            child: Text('Kode: ${gang.gangCode}', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
                           ),
                         ],
                       ),
@@ -802,153 +436,99 @@ class _GangScreenState extends State<GangScreen> {
                       Text(gang.description, style: TextStyle(color: AppTheme.txtGrey)),
                       const SizedBox(height: 16),
 
+                      if (gang.members.contains(currentUser))
+                        SizedBox(
+                          width: double.infinity, height: 50,
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(sheetContext);
+                              Navigator.push(context, MaterialPageRoute(builder: (_) => GangChatScreen(gangId: gang.id, gangName: gang.name, currentUser: currentUser)));
+                            },
+                            icon: const Icon(Icons.chat_bubble_outline),
+                            label: const Text('Buka Chat Gang'),
+                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.lightTeal, foregroundColor: AppTheme.primary, elevation: 0),
+                          ),
+                        ),
+                      const SizedBox(height: 16),
+
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        decoration: BoxDecoration(
-                            color: AppTheme.bg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppTheme.border, width: 1.5)
-                        ),
+                        decoration: BoxDecoration(color: AppTheme.bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppTheme.border, width: 1.5)),
                         child: Row(
                           children: [
                             Icon(Icons.timer, color: AppTheme.primary, size: 20),
                             const SizedBox(width: 8),
-                            Expanded(
-                              child: Text('Waktu Fokus: ${gang.focusDuration} Menit (+${gang.focusDuration * 3} XP)', style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.w600)),
-                            ),
-                            if (isLeader(gang))
-                              IconButton(
-                                onPressed: () => editFocusDuration(gang, setSheetState),
-                                icon: Icon(Icons.edit, color: AppTheme.primary, size: 20),
-                                tooltip: 'Atur Waktu',
-                              ),
+                            Expanded(child: Text('Waktu Fokus: ${gang.focusDuration} Menit (+${gang.focusDuration * 3} XP)', style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.w600))),
+                            if (isLeader(gang)) IconButton(onPressed: () => editFocusDuration(gang, setSheetState), icon: Icon(Icons.edit, color: AppTheme.primary, size: 20)),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-
-                      if (gang.gangType != 'one-time')
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: AppTheme.bg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppTheme.border, width: 1.5),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.flag, color: AppTheme.primary, size: 20),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Target Sesi: ${gang.target} kali',
-                                  style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                              if (isLeader(gang))
-                                IconButton(
-                                  onPressed: () => editTarget(gang, setSheetState),
-                                  icon: Icon(Icons.edit, color: AppTheme.primary, size: 20),
-                                  tooltip: 'Atur Target',
-                                ),
-                            ],
-                          ),
-                        ),
-
                       const SizedBox(height: 20),
 
                       if (gang.members.contains(currentUser)) ...[
                         SizedBox(
-                          width: double.infinity,
-                          height: 50,
+                          width: double.infinity, height: 50,
                           child: ElevatedButton.icon(
                             onPressed: () {
                               Navigator.pop(sheetContext);
                               Navigator.push(context, MaterialPageRoute(
                                   builder: (_) => GangTimerScreen(
-                                    gangName: gang.name,
-                                    gangId: gang.id,
-                                    durationMinutes: gang.focusDuration,
-                                    isOneTime: gang.gangType == 'one-time',
+                                    gangName: gang.name, gangId: gang.id, durationMinutes: gang.focusDuration, isOneTime: gang.gangType == 'one-time',
                                   )
                               ));
                             },
                             icon: const Icon(Icons.play_circle_fill),
                             label: const Text('Mulai Gang Focus'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primary,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
+                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                           ),
                         ),
                         const SizedBox(height: 24),
                       ],
 
-                      LinearProgressIndicator(value: gang.target == 0 ? 0 : (gang.completed / gang.target).clamp(0.0, 1.0), minHeight: 8, color: AppTheme.primary, backgroundColor: AppTheme.border, borderRadius: BorderRadius.circular(8)),
-                      const SizedBox(height: 8),
-                      Text(
-                        gang.gangType == 'one-time'
-                            ? 'Sekali Selesai (Langsung Bubar)'
-                            : (gang.gangType == 'daily'
-                            ? 'Progress: ${gang.completed}/${gang.target} sesi (${gang.durationDays} hari)'
-                            : 'Progress: ${gang.completed}/${gang.target} sesi'),
-                        style: TextStyle(color: AppTheme.txtGrey),
-                      ),
-                      const SizedBox(height: 24),
-                      if (isLeader(gang)) ...[
-                        Text('Permintaan Bergabung', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                        const SizedBox(height: 12),
-                        if (gang.pendingMembers.isEmpty)
-                          Text('Belum ada permintaan baru.', style: TextStyle(color: AppTheme.txt))
-                        else
-                          ...gang.pendingMembers.toList().map(
-                                (member) => ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: CircleAvatar(backgroundColor: AppTheme.lightTeal, child: Text(member.isNotEmpty ? member[0].toUpperCase() : '?', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold))),
-                              title: Text(member, style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.bold)),
-                              subtitle: Text('Menunggu persetujuan', style: TextStyle(color: AppTheme.txtGrey)),
-                              trailing: Wrap(
-                                spacing: 2,
-                                children: [
-                                  IconButton(tooltip: 'Terima', onPressed: () => refreshSheet(() => approveMember(gang, member)), icon: const Icon(Icons.check_circle, color: Colors.green)),
-                                  IconButton(tooltip: 'Tolak', onPressed: () => refreshSheet(() => rejectMember(gang, member)), icon: const Icon(Icons.cancel, color: Colors.red)),
-                                ],
-                              ),
-                            ),
-                          ),
-                        const Divider(height: 32),
-                      ],
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Anggota', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                          if (isLeader(gang))
-                            TextButton.icon(onPressed: () { Navigator.pop(sheetContext); addFriend(gang); }, icon: const Icon(Icons.person_add), label: const Text('Tambah')),
-                        ],
-                      ),
-                      ...gang.members.map(
-                            (member) => ListTile(
+                      Text('Anggota (${gang.members.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                      const SizedBox(height: 12),
+                      ...gang.members.map((member) {
+                        final statusData = gang.memberStatus[member] as Map<String, dynamic>? ?? {};
+                        final isOnline = statusData['isOnline'] ?? false;
+                        final isFocusing = statusData['isFocusing'] ?? false;
+
+                        return ListTile(
                           contentPadding: EdgeInsets.zero,
-                          leading: CircleAvatar(backgroundColor: AppTheme.lightTeal, child: Text(member.isNotEmpty ? member[0].toUpperCase() : '?', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold))),
-                          title: Text(member, style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.bold)),
-                          subtitle: Text(member.toLowerCase() == gang.leader.toLowerCase() ? 'Leader' : 'Anggota', style: TextStyle(color: AppTheme.txtGrey)),
-                          trailing: member.toLowerCase() == gang.leader.toLowerCase()
-                              ? Icon(Icons.shield, color: AppTheme.primary)
-                              : isLeader(gang)
-                              ? IconButton(tooltip: 'Hapus anggota', onPressed: () => refreshSheet(() => removeMember(gang, member)), icon: const Icon(Icons.person_remove, color: Colors.red))
-                              : null,
-                        ),
-                      ),
-                      if (isLeader(gang)) ...[
-                        const SizedBox(height: 24),
-                        OutlinedButton.icon(
-                          onPressed: () { Navigator.pop(sheetContext); deleteGang(gang); },
-                          icon: const Icon(Icons.delete_outline),
-                          label: const Text('Hapus Gang'),
-                          style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red, width: 1.5), minimumSize: const Size(double.infinity, 50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                        ),
-                      ],
+                          leading: Stack(
+                            children: [
+                              CircleAvatar(backgroundColor: AppTheme.lightTeal, child: Text(member.isNotEmpty ? member[0].toUpperCase() : '?', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold))),
+                              if (isOnline)
+                                Positioned(
+                                  bottom: 0, right: 0,
+                                  child: Container(width: 14, height: 14, decoration: BoxDecoration(color: Colors.green, shape: BoxShape.circle, border: Border.all(color: AppTheme.card, width: 2))),
+                                ),
+                            ],
+                          ),
+                          title: Row(
+                            children: [
+                              Text(member, style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.bold)),
+                              if (member.toLowerCase() == gang.leader.toLowerCase()) ...[
+                                const SizedBox(width: 4),
+                                Icon(Icons.shield, color: AppTheme.primary, size: 16),
+                              ],
+                            ],
+                          ),
+                          subtitle: Text(isFocusing ? 'Sedang Fokus ⏳' : (isOnline ? 'Online' : 'Offline'), style: TextStyle(color: isFocusing ? AppTheme.primary : AppTheme.txtGrey, fontSize: 12, fontWeight: isFocusing ? FontWeight.bold : FontWeight.normal)),
+                          trailing: isFocusing ? Icon(Icons.timer, color: AppTheme.primary) : null,
+                        );
+                      }),
+
+                      if (isLeader(gang) && gang.pendingMembers.isNotEmpty) ...[
+                        const Divider(height: 32),
+                        Text('Permintaan Bergabung', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                        ...gang.pendingMembers.map((m) => ListTile(
+                          title: Text(m),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(onPressed: () => refreshSheet(() => approveMember(gang, m)), icon: const Icon(Icons.check, color: Colors.green)),
+                            IconButton(onPressed: () => refreshSheet(() => rejectMember(gang, m)), icon: const Icon(Icons.close, color: Colors.red)),
+                          ]),
+                        ))
+                      ]
                     ],
                   );
                 },
@@ -960,123 +540,7 @@ class _GangScreenState extends State<GangScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('gangs').snapshots(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Scaffold(
-            backgroundColor: AppTheme.bg,
-            body: Center(child: Text('Error memuat Gang: ${snapshot.error}', style: TextStyle(color: AppTheme.txt))),
-          );
-        }
-
-        if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
-          return Scaffold(
-            backgroundColor: AppTheme.bg,
-            body: const Center(child: CircularProgressIndicator()),
-          );
-        }
-
-        final docs = snapshot.data?.docs ?? [];
-        if (docs.isEmpty) {
-          _ensureDefaultGangs(docs);
-        }
-
-        final allGangs = docs.map((doc) {
-          final data = doc.data() as Map<String, dynamic>;
-          return GangData.fromFirestore(data, doc.id);
-        }).toList();
-
-        final myGangs = allGangs.where((gang) => gang.members.any((m) => m.toLowerCase() == currentUser.toLowerCase())).toList();
-        final discoverGangs = allGangs.where((gang) => !gang.members.any((m) => m.toLowerCase() == currentUser.toLowerCase())).toList();
-
-        return Scaffold(
-          backgroundColor: AppTheme.bg,
-          body: SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Pomodoro Gang', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                            const SizedBox(height: 6),
-                            Text('Focus better, together.', style: TextStyle(color: AppTheme.txtGrey)),
-                          ],
-                        ),
-                      ),
-                      Icon(Icons.groups_rounded, size: 35, color: AppTheme.primary),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(color: AppTheme.lightTeal, borderRadius: BorderRadius.circular(20)),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.lightbulb_outline, color: AppTheme.primary, size: 28),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Apa itu Pomodoro Gang?', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 8),
-                              Text('Komunitas fokus bersama teman. Buat target, pantau progres Pomodoro, dan saling memotivasi. Leader bisa mengatur durasi timer dan target sesi untuk seluruh anggota.', style: TextStyle(color: AppTheme.primary, height: 1.5, fontSize: 12)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton.icon(onPressed: createGang, icon: const Icon(Icons.add), label: const Text('Create New Gang')),
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    children: [
-                      Expanded(child: _tabButton('My Gangs (${myGangs.length})', 0)),
-                      const SizedBox(width: 12),
-                      Expanded(child: _tabButton('Discover', 1)),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  if (selectedTab == 0) ...[
-                    if (myGangs.isEmpty)
-                      _emptyState('Belum punya Gang', 'Buat Gang baru atau cari Gang di tab Discover untuk diikuti.')
-                    else
-                      ...myGangs.map((gang) => _gangCard(gang, mine: true)),
-                  ] else ...[
-                    if (discoverGangs.isEmpty)
-                      _emptyState('Tidak ada Gang lain', 'Belum ada Gang baru dari pengguna lain.')
-                    else
-                      ...discoverGangs.map((gang) => _gangCard(gang, mine: false)),
-                  ],
-                  const SizedBox(height: 32),
-                  Text('Peran dalam Gang', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                  const SizedBox(height: 12),
-                  _roleInfo(Icons.shield, 'Leader', 'Membuat Gang, mengatur waktu fokus (timer) dan target sesi, mengelola anggota, serta menerima atau menolak permintaan masuk.'),
-                  _roleInfo(Icons.person, 'Member', 'Mengikuti target Pomodoro dan durasi timer yang telah diatur oleh Leader.'),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
+  // --- WIDGET TAB, CARD, EMPTY STATE ---
   Widget _tabButton(String label, int index) {
     final active = selectedTab == index;
     return OutlinedButton(
@@ -1099,51 +563,18 @@ class _GangScreenState extends State<GangScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-          color: AppTheme.card,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppTheme.border, width: 1.5)
-      ),
+      decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(color: AppTheme.lightTeal, borderRadius: BorderRadius.circular(14)),
-                  child: Icon(Icons.groups, color: AppTheme.primary, size: 27)
-              ),
+              Container(width: 48, height: 48, decoration: BoxDecoration(color: AppTheme.lightTeal, borderRadius: BorderRadius.circular(14)), child: Icon(Icons.groups, color: AppTheme.primary, size: 27)),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // BADGE JUMLAH ANGGOTA
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.people_alt_rounded, size: 12, color: AppTheme.primary),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${gang.members.length} Anggota',
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
                     Text(gang.name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.txt)),
                     const SizedBox(height: 4),
                     Text('Leader: ${gang.leader} • ${gang.focusDuration}m', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
@@ -1155,93 +586,11 @@ class _GangScreenState extends State<GangScreen> {
           ),
           const SizedBox(height: 16),
           Text(gang.description, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey, height: 1.5)),
-          const SizedBox(height: 8),
-          // KATEGORI GANG
-          Row(
-            children: [
-              Icon(
-                  gang.purpose == 'Belajar' ? Icons.menu_book
-                      : gang.purpose == 'Bekerja' ? Icons.work
-                      : gang.purpose == 'Olahraga' ? Icons.fitness_center
-                      : Icons.star,
-                  size: 14, color: AppTheme.primary
-              ),
-              const SizedBox(width: 4),
-              Text(
-                gang.purpose,
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: gang.gangType == 'one-time'
-                      ? Colors.orange.withValues(alpha: 0.15)
-                      : (gang.gangType == 'daily'
-                      ? Colors.purple.withValues(alpha: 0.15)
-                      : Colors.blue.withValues(alpha: 0.15)),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  gang.gangType == 'one-time'
-                      ? 'SEKALI SELESAI'
-                      : (gang.gangType == 'daily'
-                      ? '${gang.durationDays} HARI'
-                      : 'MINGGUAN'),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: gang.gangType == 'one-time'
-                        ? Colors.orange[800]
-                        : (gang.gangType == 'daily' ? Colors.purple[800] : Colors.blue[800]),
-                  ),
-                ),
-              ),
-              Text(
-                gang.gangType == 'one-time' ? 'Sekali Selesai' : '${gang.completed}/${gang.target}',
-                style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          LinearProgressIndicator(
-            value: gang.gangType == 'one-time' ? 0.0 : (gang.target > 0 ? (gang.completed / gang.target).clamp(0.0, 1.0) : 0.0),
-            minHeight: 8,
-            color: AppTheme.primary,
-            backgroundColor: AppTheme.border,
-            borderRadius: BorderRadius.circular(8),
-          ),
           const SizedBox(height: 20),
           if (mine)
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: () => openGang(gang),
-                icon: const Icon(Icons.meeting_room),
-                label: Text(leader ? 'Kelola Gang' : 'Masuk Room Gang'),
-              ),
-            )
+            SizedBox(width: double.infinity, height: 48, child: ElevatedButton.icon(onPressed: () => openGang(gang), icon: const Icon(Icons.meeting_room), label: Text(leader ? 'Kelola Gang' : 'Masuk Room Gang')))
           else
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: OutlinedButton.icon(
-                onPressed: isPending ? null : () => requestToJoin(gang),
-                icon: Icon(isPending ? Icons.hourglass_top : Icons.person_add),
-                label: Text(isPending ? 'Menunggu Persetujuan' : 'Minta Bergabung'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppTheme.primary,
-                  side: BorderSide(color: AppTheme.primary, width: 1.5),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
-              ),
-            ),
+            SizedBox(width: double.infinity, height: 48, child: OutlinedButton.icon(onPressed: isPending ? null : () => requestToJoin(gang), icon: Icon(isPending ? Icons.hourglass_top : Icons.person_add), label: Text(isPending ? 'Menunggu Persetujuan' : 'Minta Bergabung'))),
         ],
       ),
     );
@@ -1249,8 +598,7 @@ class _GangScreenState extends State<GangScreen> {
 
   Widget _emptyState(String title, String subtitle) {
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(28),
+      width: double.infinity, padding: const EdgeInsets.all(28),
       decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
       child: Column(
         children: [
@@ -1264,28 +612,71 @@ class _GangScreenState extends State<GangScreen> {
     );
   }
 
-  Widget _roleInfo(IconData icon, String role, String description) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.border, width: 1.5)),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: AppTheme.primary),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(role, style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                const SizedBox(height: 4),
-                Text(description, style: TextStyle(color: AppTheme.txtGrey, fontSize: 12, height: 1.4)),
-              ],
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('gangs').snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return Scaffold(body: Center(child: Text('Error: ${snapshot.error}')));
+        if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+
+        final docs = snapshot.data?.docs ?? [];
+        final now = DateTime.now();
+
+        // Filter Gang yang belum expired
+        final allGangs = docs.map((doc) => GangData.fromFirestore(doc.data() as Map<String, dynamic>, doc.id))
+            .where((gang) => gang.expiresAt == null || gang.expiresAt!.isAfter(now))
+            .toList();
+
+        final myGangs = allGangs.where((gang) => gang.members.any((m) => m.toLowerCase() == currentUser.toLowerCase())).toList();
+        final discoverGangs = allGangs.where((gang) => !gang.members.any((m) => m.toLowerCase() == currentUser.toLowerCase())).toList();
+
+        return Scaffold(
+          backgroundColor: AppTheme.bg,
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Pomodoro Gang', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: AppTheme.txt)), const SizedBox(height: 6), Text('Focus better, together.', style: TextStyle(color: AppTheme.txtGrey))])),
+                      Icon(Icons.groups_rounded, size: 35, color: AppTheme.primary),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
+                  Row(
+                    children: [
+                      Expanded(child: SizedBox(height: 56, child: ElevatedButton.icon(onPressed: createGang, icon: const Icon(Icons.add), label: const Text('Buat Gang')))),
+                      const SizedBox(width: 12),
+                      Expanded(child: SizedBox(height: 56, child: OutlinedButton.icon(onPressed: joinGangByCode, icon: const Icon(Icons.search), label: const Text('Join Kode'), style: OutlinedButton.styleFrom(side: BorderSide(color: AppTheme.primary, width: 1.5), foregroundColor: AppTheme.primary)))),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
+                  Row(
+                    children: [
+                      Expanded(child: _tabButton('My Gangs (${myGangs.length})', 0)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _tabButton('Discover', 1)),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  if (selectedTab == 0) ...[
+                    if (myGangs.isEmpty) _emptyState('Belum punya Gang', 'Buat Gang baru atau cari Gang di tab Discover.')
+                    else ...myGangs.map((gang) => _gangCard(gang, mine: true)),
+                  ] else ...[
+                    if (discoverGangs.isEmpty) _emptyState('Tidak ada Gang lain', 'Belum ada Gang baru dari pengguna lain.')
+                    else ...discoverGangs.map((gang) => _gangCard(gang, mine: false)),
+                  ],
+                ],
+              ),
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

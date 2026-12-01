@@ -12,6 +12,8 @@ class StatisticsScreen extends StatefulWidget {
 
 class _StatisticsScreenState extends State<StatisticsScreen> {
   bool isLoading = true;
+  String errorMessage = '';
+
   int userXp = 0;
   List<MapEntry<DateTime, int>> weekData = [];
   int totalWeek = 0;
@@ -29,14 +31,21 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   Future<void> _load() async {
-    try {
-      await StorageService.fetchAndRestoreUserStatsFromFirestore();
-      userXp = await StorageService.loadXp();
-      final history = await StorageService.loadPomodoroHistory();
-      final totalAll = await StorageService.loadTotalPomodoro();
-      final streak = await StorageService.loadStreak();
+    setState(() {
+      isLoading = true;
+      errorMessage = '';
+    });
 
-      // Sync stats with Firestore database
+    try {
+      await StorageService.fetchAndRestoreUserStatsFromFirestore().timeout(const Duration(seconds: 5));
+
+      userXp = await StorageService.loadXp() ?? 0;
+      final rawHistory = await StorageService.loadPomodoroHistory();
+      final Map<String, dynamic> history = rawHistory ?? {};
+
+      final totalAll = await StorageService.loadTotalPomodoro() ?? 0;
+      final streak = await StorageService.loadStreak() ?? 0;
+
       try {
         await StorageService.syncUserStatsWithFirestore();
       } catch (e) {
@@ -51,7 +60,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       for (int i = 0; i < 7; i++) {
         final date = mondayDate.add(Duration(days: i));
         final key = '${date.year}-${date.month}-${date.day}';
-        week.add(MapEntry(date, history[key] ?? 0));
+
+        int val = 0;
+        if (history.containsKey(key)) {
+          val = (history[key] as num?)?.toInt() ?? 0;
+        }
+        week.add(MapEntry(date, val));
       }
 
       final totalW = week.fold<int>(0, (sum, e) => sum + e.value);
@@ -85,9 +99,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         isLoading = false;
       });
     } catch (e) {
-      debugPrint("Error loading statistics: $e");
+      debugPrint("ERROR LOAD STATISTIK: $e");
       if (!mounted) return;
       setState(() {
+        errorMessage = e.toString();
         isLoading = false;
       });
     }
@@ -175,7 +190,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(14)),
-                    child: Icon(Icons.calendar_today_rounded, color: AppTheme.primary, size: 24), // Hapus const
+                    child: Icon(Icons.calendar_today_rounded, color: AppTheme.primary, size: 24),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
@@ -258,6 +273,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
+  // Panggil Widget baru ini
   Future<void> _evaluateAiPerformance() async {
     final userName = await StorageService.getCurrentUserName();
 
@@ -268,196 +284,15 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       backgroundColor: AppTheme.card,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
       builder: (context) {
-        bool isEvaluating = true;
-        AiPerformanceReport? report;
-
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            if (isEvaluating && report == null) {
-              final historyMap = <String, int>{};
-              for (final e in weekData) {
-                historyMap['${e.key.day}/${e.key.month}'] = e.value;
-              }
-
-              AiService.evaluatePerformance(
-                totalWeek: totalWeek,
-                averageDaily: average,
-                bestDayCount: bestDay,
-                bestDayName: bestDayName,
-                currentStreak: currentStreak,
-                totalXp: totalXp,
-                weekHistory: historyMap,
-                userName: userName,
-              ).then((result) {
-                if (context.mounted) {
-                  setModalState(() {
-                    report = result;
-                    isEvaluating = false;
-                  });
-                }
-              });
-            }
-
-            return Container(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.85,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 45,
-                        height: 5,
-                        decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10)),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(14)),
-                          child: Icon(Icons.auto_awesome, color: AppTheme.primary, size: 26),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Evaluasi Kinerja AI', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                              Text('Analisis produktivitas & rekomendasi cerdas', style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-
-                    if (isEvaluating)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 40),
-                        child: Center(
-                          child: Column(
-                            children: [
-                              CircularProgressIndicator(),
-                              SizedBox(height: 16),
-                              Text('AI sedang menganalisis kinerjamu...', style: TextStyle(color: Colors.grey)),
-                            ],
-                          ),
-                        ),
-                      )
-                    else if (report != null) ...[
-                      // SCORE CARD
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 64,
-                              height: 64,
-                              decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
-                              child: Center(
-                                child: Text(report!.grade, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Skor Fokus: ${report!.score}/100', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                                  const SizedBox(height: 4),
-                                  Text(report!.summary, style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.3)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-
-                      // STRENGTHS
-                      Text('💪 Kelebihan Utama', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
-                      const SizedBox(height: 8),
-                      ...report!.strengths.map((s) => Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.check_circle_rounded, color: Colors.green, size: 18),
-                            const SizedBox(width: 10),
-                            Expanded(child: Text(s, style: TextStyle(color: AppTheme.txt, fontSize: 13))),
-                          ],
-                        ),
-                      )),
-                      const SizedBox(height: 20),
-
-                      // IMPROVEMENTS
-                      Text('🎯 Area Perbaikan', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
-                      const SizedBox(height: 8),
-                      ...report!.improvements.map((imp) => Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.stars_rounded, color: Colors.orange, size: 18),
-                            const SizedBox(width: 10),
-                            Expanded(child: Text(imp, style: TextStyle(color: AppTheme.txt, fontSize: 13))),
-                          ],
-                        ),
-                      )),
-                      const SizedBox(height: 20),
-
-                      // ADVICE
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(Icons.lightbulb_rounded, color: AppTheme.primary, size: 22),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Nasehat AI Mingguan', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primary, fontSize: 13)),
-                                  const SizedBox(height: 4),
-                                  Text(report!.advice, style: TextStyle(color: AppTheme.txt, fontSize: 13, height: 1.4)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Tutup'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
+        return _AiEvaluationSheet(
+          userName: userName,
+          totalWeek: totalWeek,
+          average: average,
+          bestDay: bestDay,
+          bestDayName: bestDayName,
+          currentStreak: currentStreak,
+          totalXp: totalXp,
+          weekData: weekData,
         );
       },
     );
@@ -468,7 +303,14 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(title: const Text('Statistik'), centerTitle: false, backgroundColor: AppTheme.bg, elevation: 0),
-      body: isLoading
+      body: errorMessage.isNotEmpty
+          ? Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Text('Gagal memuat data:\n$errorMessage', textAlign: TextAlign.center, style: const TextStyle(color: Colors.red)),
+        ),
+      )
+          : isLoading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
         onRefresh: _load,
@@ -497,7 +339,11 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    Text('$totalWeek', style: const TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.bold, height: 1)),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text('$totalWeek', style: const TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.bold, height: 1)),
+                    ),
                     const SizedBox(height: 4),
                     const Text('Total Pomodoro minggu ini', style: TextStyle(color: Colors.white70, fontSize: 13)),
                   ],
@@ -505,10 +351,9 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               ),
               const SizedBox(height: 16),
 
-              // AI EVALUATION CARD
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: AppTheme.card,
                   borderRadius: BorderRadius.circular(20),
@@ -517,21 +362,21 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 child: Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: AppTheme.primary.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: Icon(Icons.auto_awesome, color: AppTheme.primary, size: 28),
+                      child: Icon(Icons.auto_awesome, color: AppTheme.primary, size: 24),
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Evaluasi Kinerja AI', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
-                          const SizedBox(height: 4),
-                          Text('Dapatkan analisis kinerja & skor mingguanmu', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                          const Text('Evaluasi Kinerja AI', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          const SizedBox(height: 2),
+                          Text('Analisis kinerja mingguanmu', style: TextStyle(fontSize: 11, color: AppTheme.txtGrey)),
                         ],
                       ),
                     ),
@@ -540,10 +385,11 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                       onPressed: _evaluateAiPerformance,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.primary,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        minimumSize: Size.zero,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      child: const Text('Evaluasi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+                      child: const Text('Evaluasi', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
                     ),
                   ],
                 ),
@@ -553,30 +399,36 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               Text('Grafik Harian', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
               const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+                padding: const EdgeInsets.fromLTRB(8, 24, 8, 16),
                 decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
                 child: SizedBox(
-                  height: 180,
-                  child: Row(
+                  height: 160,
+                  child: weekData.isEmpty
+                      ? Center(child: Text('Belum ada data', style: TextStyle(color: AppTheme.txtGrey)))
+                      : Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: weekData.map((entry) {
                       final maxVal = weekData.map((e) => e.value).fold<int>(0, (a, b) => a > b ? a : b);
                       final ratio = maxVal == 0 ? 0.0 : entry.value / maxVal;
-                      return _BarColumn(
-                        label: _dayName(entry.key.weekday),
-                        date: _formatDate(entry.key),
-                        value: entry.value,
-                        ratio: ratio,
-                        isToday: _isToday(entry.key),
-                        isFuture: _isFuture(entry.key),
-                        onTap: () => _showDayDetail(entry.key, entry.value),
+
+                      return Expanded(
+                        child: _BarColumn(
+                          label: _dayName(entry.key.weekday),
+                          date: _formatDate(entry.key),
+                          value: entry.value,
+                          ratio: ratio,
+                          isToday: _isToday(entry.key),
+                          isFuture: _isFuture(entry.key),
+                          onTap: () => _showDayDetail(entry.key, entry.value),
+                        ),
                       );
                     }).toList(),
                   ),
                 ),
               ),
               const SizedBox(height: 32),
+
               Text('Ringkasan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
               const SizedBox(height: 16),
               Row(
@@ -595,6 +447,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 ],
               ),
               const SizedBox(height: 32),
+
               Row(
                 children: [
                   Text('Detail Harian', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
@@ -624,6 +477,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 }
 
+// ==========================================
+// CLASS WIDGET PENDUKUNG
+// ==========================================
+
 class _BarColumn extends StatelessWidget {
   final String label;
   final String date;
@@ -643,19 +500,22 @@ class _BarColumn extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Text('$value', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: value > 0 ? AppTheme.primary : AppTheme.txtGrey)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text('$value', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: value > 0 ? AppTheme.primary : AppTheme.txtGrey)),
+          ),
           const SizedBox(height: 6),
           Container(
-            width: 28,
-            height: 120,
+            width: 16,
+            height: 90,
             decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(8)),
             child: Align(
               alignment: Alignment.bottomCenter,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 500),
                 curve: Curves.easeOutCubic,
-                width: 28,
-                height: (120 * ratio).clamp(4.0, 120.0),
+                width: 16,
+                height: (90 * ratio).clamp(4.0, 90.0),
                 decoration: BoxDecoration(
                   color: isFuture ? AppTheme.txtGrey.withValues(alpha: 0.3) : (isToday ? AppTheme.primary : AppTheme.primary.withValues(alpha: 0.7)),
                   borderRadius: BorderRadius.circular(8),
@@ -664,7 +524,10 @@ class _BarColumn extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Text(label, style: TextStyle(fontSize: 11, fontWeight: isToday ? FontWeight.bold : FontWeight.w500, color: isToday ? AppTheme.primary : AppTheme.txtGrey)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label, style: TextStyle(fontSize: 11, fontWeight: isToday ? FontWeight.bold : FontWeight.w500, color: isToday ? AppTheme.primary : AppTheme.txtGrey)),
+          ),
         ],
       ),
     );
@@ -693,9 +556,15 @@ class _SummaryCard extends StatelessWidget {
             child: Icon(icon, color: color, size: 20),
           ),
           const SizedBox(height: 12),
-          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          ),
           const SizedBox(height: 4),
-          Text(label, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+          ),
         ],
       ),
     );
@@ -756,11 +625,235 @@ class _DailyRow extends StatelessWidget {
                   ],
                 ),
               ),
-              Text('$value ⏳', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: value > 0 ? AppTheme.primary : AppTheme.txtGrey)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('$value ⏳', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: value > 0 ? AppTheme.primary : AppTheme.txtGrey)),
+              ),
               const SizedBox(width: 8),
               Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.txtGrey.withValues(alpha: 0.6)),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ==========================================
+// WIDGET BARU: BOTTOM SHEET EVALUASI AI
+// (Dipisah agar tidak re-load saat discroll)
+// ==========================================
+class _AiEvaluationSheet extends StatefulWidget {
+  final String userName;
+  final int totalWeek;
+  final double average;
+  final int bestDay;
+  final String bestDayName;
+  final int currentStreak;
+  final int totalXp;
+  final List<MapEntry<DateTime, int>> weekData;
+
+  const _AiEvaluationSheet({
+    required this.userName,
+    required this.totalWeek,
+    required this.average,
+    required this.bestDay,
+    required this.bestDayName,
+    required this.currentStreak,
+    required this.totalXp,
+    required this.weekData,
+  });
+
+  @override
+  State<_AiEvaluationSheet> createState() => _AiEvaluationSheetState();
+}
+
+class _AiEvaluationSheetState extends State<_AiEvaluationSheet> {
+  bool isEvaluating = true;
+  AiPerformanceReport? report;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchAiReport();
+  }
+
+  Future<void> _fetchAiReport() async {
+    final historyMap = <String, int>{};
+    for (final e in widget.weekData) {
+      historyMap['${e.key.day}/${e.key.month}'] = e.value;
+    }
+
+    final result = await AiService.evaluatePerformance(
+      totalWeek: widget.totalWeek,
+      averageDaily: widget.average,
+      bestDayCount: widget.bestDay,
+      bestDayName: widget.bestDayName,
+      currentStreak: widget.currentStreak,
+      totalXp: widget.totalXp,
+      weekHistory: historyMap,
+      userName: widget.userName,
+    );
+
+    if (mounted) {
+      setState(() {
+        report = result;
+        isEvaluating = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.85,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 45,
+                height: 5,
+                decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(14)),
+                  child: Icon(Icons.auto_awesome, color: AppTheme.primary, size: 26),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Evaluasi Kinerja AI', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                      Text('Analisis produktivitas & rekomendasi cerdas', style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            if (isEvaluating)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 40),
+                child: Center(
+                  child: Column(
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 16),
+                      Text('AI sedang menganalisis kinerjamu...', style: TextStyle(color: Colors.grey)),
+                    ],
+                  ),
+                ),
+              )
+            else if (report != null) ...[
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(color: AppTheme.primary, borderRadius: BorderRadius.circular(20)),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
+                      child: Center(
+                        child: Text(report!.grade, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Skor Fokus: ${report!.score}/100', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text(report!.summary, style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.3)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              Text('💪 Kelebihan Utama', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
+              const SizedBox(height: 8),
+              ...report!.strengths.map((s) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.check_circle_rounded, color: Colors.green, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(s, style: TextStyle(color: AppTheme.txt, fontSize: 13))),
+                  ],
+                ),
+              )),
+              const SizedBox(height: 20),
+
+              Text('🎯 Area Perbaikan', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
+              const SizedBox(height: 8),
+              ...report!.improvements.map((imp) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.stars_rounded, color: Colors.orange, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(imp, style: TextStyle(color: AppTheme.txt, fontSize: 13))),
+                  ],
+                ),
+              )),
+              const SizedBox(height: 20),
+
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.lightbulb_rounded, color: AppTheme.primary, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Nasehat AI Mingguan', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primary, fontSize: 13)),
+                          const SizedBox(height: 4),
+                          Text(report!.advice, style: TextStyle(color: AppTheme.txt, fontSize: 13, height: 1.4)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+            ],
+
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Tutup'),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
-import 'package:screen_lock_detector/screen_lock_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:vibration/vibration.dart'; // TAMBAHAN
+import 'package:vibration/vibration.dart';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
 import '../services/music_service.dart';
@@ -26,6 +25,7 @@ class GangTimerScreen extends StatefulWidget {
   State<GangTimerScreen> createState() => _GangTimerScreenState();
 }
 
+// TickerProviderStateMixin WAJIB ditambahkan untuk AnimationController
 class _GangTimerScreenState extends State<GangTimerScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   late int totalSeconds;
@@ -39,6 +39,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   int freezeRemainingSeconds = 0;
 
   int userXp = 0;
+  String currentUser = 'User';
   final int costFreeze = 20;
   final int costAddTime = 30;
   final int costGangMusic = 10;
@@ -47,15 +48,10 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   int get rewardXp => widget.durationMinutes * xpPerMinute;
 
   String activeStickerImage = '';
-
   late AnimationController _stickerController;
   final AudioPlayer _sfxPlayer = AudioPlayer();
 
-  StreamSubscription<ScreenStatus>? _screenLockSubscription;
-  bool _isScreenLocked = false;
   bool _isCompleted = false;
-  Timer? _gracePeriodTimer;
-  DateTime? _pausedAt;
 
   final List<Map<String, String>> stickerList = [
     {'image': 'assets/images/happy.jpeg', 'sound': 'happy.mp3'},
@@ -78,44 +74,84 @@ class _GangTimerScreenState extends State<GangTimerScreen>
       duration: const Duration(milliseconds: 1500),
     );
 
-    _loadXp();
+    _loadUser();
     MusicService.instance.addListener(_onMusicChanged);
 
-    _initScreenLockDetector();
-    _checkSavedTimer();
-  }
+    // LISTENER FIREBASE UNTUK SINKRONISASI TIMER ANTAR AKUN
+    FirebaseFirestore.instance
+        .collection('gangs')
+        .doc(widget.gangId)
+        .snapshots()
+        .listen((snapshot) {
+      if (!snapshot.exists) return;
+      final data = snapshot.data() as Map<String, dynamic>;
+      final endTimestamp = data['timerEndTime'] as Timestamp?;
 
-  void _initScreenLockDetector() {
-    ScreenLockDetector.checkScreenStatus().then((status) {
-      _isScreenLocked = (status == ScreenStatus.locked);
+      if (endTimestamp != null && !_isCompleted && !isFailed) {
+        final endTime = endTimestamp.toDate();
+        final diff = endTime.difference(DateTime.now()).inSeconds;
+
+        if (diff > 0) {
+          if (!isRunning) _startTicker();
+          if (mounted) {
+            setState(() {
+              isRunning = true;
+              remainingSeconds = diff;
+            });
+          }
+        } else if (diff <= 0 && isRunning) {
+          _timer?.cancel();
+          _isCompleted = true;
+          _completeGangSession();
+        }
+      } else if (endTimestamp == null && isRunning) {
+        // Jika timer di-pause atau dihapus oleh leader/anggota lain
+        _timer?.cancel();
+        if (mounted) setState(() => isRunning = false);
+      }
     });
-
-    _screenLockSubscription = ScreenLockDetector.statusStream.listen((status) {
-      _isScreenLocked = (status == ScreenStatus.locked);
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _gracePeriodTimer?.cancel();
-    _screenLockSubscription?.cancel();
-    _timer?.cancel();
-    _freezeTimer?.cancel();
-    _stickerController.dispose();
-    _sfxPlayer.stop();
-    _sfxPlayer.dispose();
-    MusicService.instance.removeListener(_onMusicChanged);
-    super.dispose();
   }
 
   void _onMusicChanged() {
     if (mounted) setState(() {});
   }
 
-  Future<void> _loadXp() async {
+  Future<void> _loadUser() async {
+    currentUser = await StorageService.getCurrentUserName();
     final xp = await StorageService.loadXp();
-    if (mounted) setState(() => userXp = xp);
+    if (mounted) {
+      setState(() {
+        userXp = xp;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _freezeTimer?.cancel();
+    _stickerController.dispose();
+    _sfxPlayer.stop();
+    _sfxPlayer.dispose();
+    MusicService.instance.removeListener(_onMusicChanged);
+    _updateFocusingStatus(false); // Matikan status fokus saat keluar
+    super.dispose();
+  }
+
+  // Update Status Sedang Fokus ke Firestore
+  Future<void> _updateFocusingStatus(bool isFocusing) async {
+    if (currentUser.isEmpty || currentUser == 'User') return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({
+        'memberStatus.$currentUser.isFocusing': isFocusing,
+      });
+    } catch (e) {
+      debugPrint("Gagal update status fokus: $e");
+    }
   }
 
   @override
@@ -123,69 +159,10 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.paused) {
-      _pausedAt = DateTime.now();
-      _gracePeriodTimer?.cancel();
-
-      _gracePeriodTimer = Timer(const Duration(milliseconds: 1000), () {
-        if (!_isScreenLocked && isRunning && !isFailed && !_isCompleted) {
-          _handleExitPenalty();
-        }
-      });
+      // (Sesuaikan jika ingin menambahkan penalti keluar aplikasi)
     } else if (state == AppLifecycleState.resumed) {
-      _gracePeriodTimer?.cancel();
-      if (isRunning && !isFailed && !_isCompleted) {
-        _checkSavedTimer();
-      }
-      _pausedAt = null;
+      // Sync ulang saat aplikasi dibuka
     }
-  }
-
-  Future<void> _checkSavedTimer() async {
-    final endTime = await StorageService.getTimerEndTime();
-    if (endTime != null) {
-      final now = DateTime.now();
-      if (now.isAfter(endTime)) {
-        setState(() {
-          isRunning = false;
-          remainingSeconds = 0;
-        });
-        await StorageService.clearTimer();
-        if (!_isCompleted) {
-          _isCompleted = true;
-          _completeGangSession();
-        }
-      } else {
-        final diff = endTime.difference(now).inSeconds;
-        setState(() {
-          isRunning = true;
-          remainingSeconds = diff;
-        });
-        _startTicker();
-      }
-    }
-  }
-
-  void _handleExitPenalty() {
-    _timer?.cancel();
-    _freezeTimer?.cancel();
-    _gracePeriodTimer?.cancel();
-    StorageService.clearTimer();
-    MusicService.instance.stop();
-
-    // GETARAN SAAT GAGAL
-    Vibration.hasVibrator().then((bool? hasVibrator) {
-      if (hasVibrator == true) {
-        Vibration.vibrate(pattern: [500, 200, 500, 200, 500]);
-      }
-    });
-
-    setState(() {
-      isRunning = false;
-      isFailed = true;
-      isFrozen = false;
-      freezeRemainingSeconds = 0;
-      _isCompleted = false;
-    });
   }
 
   void _toggleTimer() async {
@@ -199,55 +176,52 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     }
 
     if (isRunning) {
+      // PAUSE: Hapus timerEndTime di Firestore
       _timer?.cancel();
       _freezeTimer?.cancel();
-      await StorageService.clearTimer();
-      setState(() {
-        isRunning = false;
-        isFrozen = false;
-        freezeRemainingSeconds = 0;
-      });
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({'timerEndTime': null});
+
+      if (mounted) {
+        setState(() {
+          isRunning = false;
+          isFrozen = false;
+          freezeRemainingSeconds = 0;
+        });
+      }
+      _updateFocusingStatus(false);
     } else {
-      setState(() => isRunning = true);
-
+      // START: Set timerEndTime di Firestore
       final endTime = DateTime.now().add(Duration(seconds: remainingSeconds));
-      await StorageService.saveTimerEndTime(endTime);
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({
+        'timerEndTime': Timestamp.fromDate(endTime),
+      });
 
+      if (mounted) setState(() => isRunning = true);
+      _updateFocusingStatus(true);
       _startTicker();
     }
   }
 
   void _startTicker() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (isFrozen) return;
       if (!isRunning || isFailed || _isCompleted) {
         timer.cancel();
         return;
       }
 
-      final endTime = await StorageService.getTimerEndTime();
-      if (endTime != null) {
-        final diff = endTime.difference(DateTime.now()).inSeconds;
-        if (diff <= 0) {
-          timer.cancel();
-          if (!_isCompleted) {
-            _isCompleted = true;
-            await _completeGangSession();
-          }
-        } else {
-          if (mounted) setState(() => remainingSeconds = diff);
-        }
+      // Ticker ini hanya untuk update UI, sisa waktu asli diambil dari Firestore Listener di initState
+      if (remainingSeconds > 0) {
+        if (mounted) setState(() => remainingSeconds--);
       } else {
-        if (remainingSeconds > 0) {
-          if (mounted) setState(() => remainingSeconds--);
-        } else {
-          timer.cancel();
-          if (!_isCompleted) {
-            _isCompleted = true;
-            await _completeGangSession();
-          }
-        }
+        timer.cancel();
       }
     });
   }
@@ -259,8 +233,22 @@ class _GangTimerScreenState extends State<GangTimerScreen>
       remainingSeconds = 0;
     });
     MusicService.instance.stop();
-    await StorageService.clearTimer();
+    _updateFocusingStatus(false);
 
+    // Hapus timerEndTime di firestore
+    try {
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({'timerEndTime': null});
+    } catch (e) {}
+
+    // GETAR SAAT SELESAI
+    if (await Vibration.hasVibrator() ?? false) {
+      Vibration.vibrate(pattern: [1000, 500, 1000, 500, 1000]);
+    }
+
+    // ALARM SUARA
     try {
       await _sfxPlayer.stop();
       await _sfxPlayer.setReleaseMode(ReleaseMode.loop);
@@ -269,22 +257,31 @@ class _GangTimerScreenState extends State<GangTimerScreen>
       debugPrint("Gagal memutar alarm gang: $e");
     }
 
+    // BERI XP
     int currentXp = await StorageService.loadXp();
     await StorageService.saveXp(currentXp + rewardXp);
 
+    // UPDATE DATABASE GANG
     if (widget.isOneTime) {
       try {
-        await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).delete();
+        await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .delete();
       } catch (e) {
         debugPrint('Gagal menghapus gang one-time: $e');
       }
     } else {
       try {
-        await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).update({
-          'completed': FieldValue.increment(1),
-        });
+        await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .update({'completed': FieldValue.increment(1)});
 
-        final doc = await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).get();
+        final doc = await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .get();
         final data = doc.data();
         if (data != null) {
           final completed = (data['completed'] as num?)?.toInt() ?? 0;
@@ -293,7 +290,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
           if (completed >= target && mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('🎉 Target Gang tercapai! Leader dapat memperbarui target atau membubarkan Gang.'),
+                content: Text('🎉 Target Gang tercapai!'),
                 backgroundColor: Colors.green,
               ),
             );
@@ -317,6 +314,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
           TextButton(
             onPressed: () {
               _sfxPlayer.stop();
+              Vibration.cancel();
               Navigator.pop(context);
               Navigator.pop(context);
             },
@@ -340,7 +338,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
 
     final success = await StorageService.deductXp(amount);
     if (success) {
-      _loadXp();
+      _loadUser();
       MusicService.instance.userXp = await StorageService.loadXp();
 
       if (!mounted) return false;
@@ -402,7 +400,12 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     if (success) {
       final newRemaining = remainingSeconds + (5 * 60);
       final newEndTime = DateTime.now().add(Duration(seconds: newRemaining));
-      await StorageService.saveTimerEndTime(newEndTime);
+
+      // Update timer di Firestore agar semua anggota nambah waktunya
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({'timerEndTime': Timestamp.fromDate(newEndTime)});
 
       setState(() {
         remainingSeconds = newRemaining;
@@ -468,6 +471,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                         final track = MusicService.instance.playlist[index];
                         final isCurrent =
                             MusicService.instance.currentIndex == index;
+                        final isOwned = MusicService.instance.isTrackOwned(track.title);
 
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
@@ -490,14 +494,41 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                           subtitle: Text(track.artist,
                               style: TextStyle(
                                   color: AppTheme.txtGrey, fontSize: 12)),
+
+                          // LOGIKA IKON KUNCI (LOCK)
                           trailing: isCurrent
                               ? Icon(Icons.graphic_eq,
                               color: AppTheme.primary)
+                              : (!isOwned
+                              ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.lock, color: Colors.grey, size: 16),
+                                const SizedBox(width: 4),
+                                Text('${track.price} XP', style: TextStyle(fontSize: 10, color: Colors.grey))
+                              ]
+                          )
                               : Text('Putar',
                               style: TextStyle(
                                   color: AppTheme.primary,
-                                  fontWeight: FontWeight.bold)),
+                                  fontWeight: FontWeight.bold))),
                           onTap: () async {
+                            if (!isOwned) {
+                              // Beli lagu menggunakan XP
+                              bool bought = await MusicService.instance.purchaseTrack(index);
+                              if (!bought) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Gagal membeli lagu. XP tidak cukup.'), backgroundColor: Colors.red)
+                                  );
+                                }
+                                return;
+                              }
+                              _loadUser();
+                              setModalState(() {});
+                              setState(() {});
+                            }
+
                             if (isCurrent) {
                               MusicService.instance.togglePlay(forcePlay: true);
                               setModalState(() {});
@@ -505,16 +536,11 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                               return;
                             }
 
-                            bool success = await _payXp(
-                                costGangMusic, 'Memutar ${track.title}');
-                            if (success) {
-                              MusicService.instance
-                                  .selectTrack(index, forcePlay: true);
-                              MusicService.instance
-                                  .playAudio(forcePlay: true);
-                              setModalState(() {});
-                              setState(() {});
-                            }
+                            // Jika sudah dimiliki, langsung putar
+                            MusicService.instance.selectTrack(index, forcePlay: true);
+                            MusicService.instance.playAudio(forcePlay: true);
+                            setModalState(() {});
+                            setState(() {});
                           },
                         );
                       },
@@ -576,7 +602,9 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                     TextButton(
                       onPressed: () {
                         MusicService.instance.stop();
-                        _handleExitPenalty();
+                        _updateFocusingStatus(false);
+                        // Hapus timer agar anggota lain tahu kita batal
+                        FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).update({'timerEndTime': null});
                         Navigator.pop(context);
                         Navigator.pop(context);
                       },

@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
+import '../services/auth_service.dart'; // <-- TAMBAHKAN IMPORT INI
 import '../widgets/bottom_nav.dart';
 import 'register_screen.dart';
 import 'admin_dashboard_screen.dart';
@@ -42,6 +43,9 @@ class _LoginScreenState extends State<LoginScreen> {
     return null;
   }
 
+  // ==========================================
+  // FUNGSI LOGIN EMAIL & PASSWORD (KODE ASLIMU)
+  // ==========================================
   Future<void> login() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => isLoading = true);
@@ -72,41 +76,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
       String name = userCredential.user?.displayName ?? 'User';
 
-      await StorageService.setCurrentUser(
-        name: name,
-        email: emailInput,
-      );
+      // Panggil fungsi yang sama untuk menyimpan dan navigasi
+      await _handleSuccessfulLogin(userCredential, emailInput, name);
 
-      await StorageService.syncUserStatsWithFirestore();
-
-      if (!mounted) return;
-      setState(() => isLoading = false);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Welcome, $name! 👋'), backgroundColor: AppTheme.darkTeal),
-      );
-
-      bool isAdmin = false;
-      try {
-        DocumentSnapshot userDoc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(userCredential.user!.uid)
-            .get();
-        if (userDoc.exists && userDoc.data() != null) {
-          final data = userDoc.data() as Map<String, dynamic>;
-          if (data['role'] == 'admin') {
-            isAdmin = true;
-          }
-        }
-      } catch (e) {
-        debugPrint("Error checking admin role: $e");
-      }
-
-      if (emailInput == 'admin@fokusin.app' || isAdmin) {
-        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminDashboardScreen()));
-      } else {
-        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const BottomNav()));
-      }
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       setState(() => isLoading = false);
@@ -129,6 +101,104 @@ class _LoginScreenState extends State<LoginScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
       );
+    }
+  }
+
+  // ==========================================
+  // FUNGSI LOGIN GOOGLE (BARU)
+  // ==========================================
+  Future<void> signInWithGoogle() async {
+    setState(() => isLoading = true);
+
+    try {
+      // Memanggil fungsi dari AuthService
+      UserCredential? userCredential = await AuthService.signInWithGoogle();
+
+      if (userCredential == null) {
+        // User menutup pop-up Google
+        setState(() => isLoading = false);
+        return;
+      }
+
+      final emailInput = userCredential.user?.email?.toLowerCase() ?? '';
+      final name = userCredential.user?.displayName ?? 'User';
+
+      if (emailInput.isEmpty) {
+        throw Exception("Email Google tidak ditemukan.");
+      }
+
+      // Cek Blacklist & Block (sama seperti login email)
+      if (await StorageService.isEmailBlacklisted(emailInput)) {
+        await _auth.signOut(); // Logout paksa jika di-blacklist
+        setState(() => isLoading = false);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('⚠️ Email ini telah DIHAPUS oleh Admin.'), backgroundColor: Colors.red),
+        );
+        return;
+      }
+
+      if (await StorageService.isUserBlocked(emailInput)) {
+        await _auth.signOut(); // Logout paksa jika diblokir
+        setState(() => isLoading = false);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('🚫 Akun Anda DIBLOKIR oleh Admin.'), backgroundColor: Colors.red),
+        );
+        return;
+      }
+
+      // Panggil fungsi yang sama untuk menyimpan dan navigasi
+      await _handleSuccessfulLogin(userCredential, emailInput, name);
+
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal login dengan Google: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  // ==========================================
+  // FUNGSI PENYELAMAT (Agar tidak duplikat kode)
+  // ==========================================
+  Future<void> _handleSuccessfulLogin(UserCredential userCredential, String emailInput, String name) async {
+    await StorageService.setCurrentUser(
+      name: name,
+      email: emailInput,
+    );
+
+    await StorageService.syncUserStatsWithFirestore();
+
+    if (!mounted) return;
+    setState(() => isLoading = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Welcome, $name! 👋'), backgroundColor: AppTheme.darkTeal),
+    );
+
+    bool isAdmin = false;
+    try {
+      DocumentSnapshot userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(userCredential.user!.uid)
+          .get();
+      if (userDoc.exists && userDoc.data() != null) {
+        final data = userDoc.data() as Map<String, dynamic>;
+        if (data['role'] == 'admin') {
+          isAdmin = true;
+        }
+      }
+    } catch (e) {
+      debugPrint("Error checking admin role: $e");
+    }
+
+    if (!mounted) return;
+    if (emailInput == 'admin@fokusin.app' || isAdmin) {
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminDashboardScreen()));
+    } else {
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const BottomNav()));
     }
   }
 
@@ -212,6 +282,44 @@ class _LoginScreenState extends State<LoginScreen> {
                         : const Text('LOGIN'),
                   ),
                 ),
+
+                // ==========================================
+                // TOMBOL LOGIN GOOGLE (UI BARU)
+                // ==========================================
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    const Expanded(child: Divider()),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text("ATAU", style: TextStyle(color: AppTheme.txtGrey, fontSize: 12)),
+                    ),
+                    const Expanded(child: Divider()),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: OutlinedButton.icon(
+                    onPressed: isLoading ? null : signInWithGoogle,
+                    icon: Image.network(
+                      'https://upload.wikimedia.org/wikipedia/commons/thumb/5/53/Google_%22G%22_Logo.svg/512px-Google_%22G%22_Logo.svg.png',
+                      height: 24,
+                      errorBuilder: (context, error, stackTrace) => const Icon(Icons.login),
+                    ),
+                    label: const Text(
+                      'LOGIN DENGAN GOOGLE',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.txt,
+                      side: BorderSide(color: AppTheme.border, width: 1.5),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
+                  ),
+                ),
+
                 const SizedBox(height: 25),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
