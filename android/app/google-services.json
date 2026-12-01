@@ -12,7 +12,20 @@
           "package_name": "com.example.fokusinaja"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "883998404645-a6mtdpuorb0e710da8gfcb8uu0pho4d6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.fokusinaja",
+            "certificate_hash": "d6b3906d38e7d3813e428a4d8d041cc05ed3344d"
+          }
+        },
+        {
+          "client_id": "883998404645-5n9vope69r95g0gmf2bp4pd6j25me2hl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyB2N_-xXJQufZG2qwBMpBMw6gID8VXQLPo"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "883998404645-5n9vope69r95g0gmf2bp4pd6j25me2hl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
