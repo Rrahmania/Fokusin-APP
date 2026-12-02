@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:audioplayers/audioplayers.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/music_model.dart';
 import 'storage_service.dart';
@@ -8,7 +11,15 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   static final MusicService instance = MusicService._internal();
   MusicService._internal();
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  // Nonaktifkan buffer delay di iOS agar langsung bunyi saat play
+  final AudioPlayer _player = AudioPlayer(
+    audioLoadConfiguration: const AudioLoadConfiguration(
+      darwinLoadControl: DarwinLoadControl(
+        automaticallyWaitsToMinimizeStalling: false,
+      ),
+    ),
+  );
+
   List<MusicTrack> playlist = List.from(defaultPlaylist);
   List<String> ownedTracks = [];
   int currentIndex = 0;
@@ -18,6 +29,17 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   int userXp = 0;
 
   bool _isInitialized = false;
+  bool _isPrepared = false;
+  String? _preparedPath;
+  bool _isPreparing = false;
+
+  StreamSubscription<PlayerState>? _stateSub;
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration?>? _durSub;
+
+  // Cache AudioSource agar tidak reload setiap play
+  final Map<String, AudioSource> _sourceCache = {};
+
   MusicTrack get current => playlist.isNotEmpty && currentIndex < playlist.length
       ? playlist[currentIndex]
       : defaultPlaylist.first;
@@ -28,7 +50,6 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addObserver(this);
 
-    _setupAudioContext();
     _setupAudioListeners();
     _loadSaved();
   }
@@ -36,40 +57,18 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       if (isPlaying) {
-        _audioPlayer.pause();
+        _player.pause();
       }
     }
   }
 
-  void _setupAudioContext() {
-    try {
-      _audioPlayer.setAudioContext(AudioContext(
-        android: const AudioContextAndroid(
-          isSpeakerphoneOn: true,
-          audioMode: AndroidAudioMode.normal,
-          stayAwake: false,
-          contentType: AndroidContentType.music,
-          usageType: AndroidUsageType.media,
-          audioFocus: AndroidAudioFocus.gain,
-        ),
-        iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.ambient,
-          options: const {AVAudioSessionOptions.mixWithOthers},
-        ),
-      ));
-    } catch (e) {
-      debugPrint("Gagal set AudioContext: $e");
-    }
-  }
-
+  // ================= URL FORMAT =================
   String formatUrl(String rawUrl) {
     String cleanUrl = rawUrl.trim();
     if (cleanUrl.isEmpty) return cleanUrl;
 
-    // Google Drive URL handling
     if (cleanUrl.contains('drive.google.com')) {
       if (cleanUrl.contains('/d/')) {
         final idMatch = RegExp(r'/d/([a-zA-Z0-9_-]+)').firstMatch(cleanUrl);
@@ -84,7 +83,6 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
-    // Dropbox URL handling
     if (cleanUrl.contains('dropbox.com')) {
       if (cleanUrl.contains('dl=0')) {
         return cleanUrl.replaceAll('dl=0', 'raw=1');
@@ -97,7 +95,10 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
-    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://') && !cleanUrl.startsWith('music/')) {
+    if (!cleanUrl.startsWith('http://') &&
+        !cleanUrl.startsWith('https://') &&
+        !cleanUrl.startsWith('music/') &&
+        !cleanUrl.startsWith('assets/')) {
       if (cleanUrl.contains('.')) {
         return 'https://$cleanUrl';
       }
@@ -105,47 +106,93 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     return cleanUrl;
   }
 
+  // ================= LISTENERS =================
   void _setupAudioListeners() {
-    _audioPlayer.onPositionChanged.listen((Duration duration) {
-      currentPosition = duration;
-      notifyListeners();
-    });
-
-    _audioPlayer.onDurationChanged.listen((Duration duration) {
-      totalDuration = duration;
-      if (duration.inSeconds > 0 && playlist.isNotEmpty && currentIndex < playlist.length) {
-        final track = playlist[currentIndex];
-        final mins = duration.inMinutes;
-        final secs = duration.inSeconds % 60;
-        final formatted = '$mins:${secs.toString().padLeft(2, '0')}';
-
-        if (track.durationSeconds != duration.inSeconds) {
-          playlist[currentIndex] = MusicTrack(
-            id: track.id,
-            title: track.title,
-            artist: track.artist,
-            duration: formatted,
-            durationSeconds: duration.inSeconds,
-            icon: track.icon,
-            color: track.color,
-            filePath: track.filePath,
-            price: track.price,
-          );
-        }
+    _stateSub = _player.playerStateStream.listen((state) {
+      isPlaying = state.playing && state.processingState != ProcessingState.completed;
+      if (state.processingState == ProcessingState.completed) {
+        isPlaying = false;
+        notifyListeners();
+        next();
+      } else {
+        notifyListeners();
       }
+    });
+
+    _posSub = _player.positionStream.listen((pos) {
+      currentPosition = pos;
       notifyListeners();
     });
 
-    _audioPlayer.onPlayerStateChanged.listen((PlayerState state) {
-      isPlaying = state == PlayerState.playing;
-      notifyListeners();
-    });
+    _durSub = _player.durationStream.listen((dur) {
+      if (dur != null) {
+        totalDuration = dur;
+        if (dur.inSeconds > 0 && playlist.isNotEmpty && currentIndex < playlist.length) {
+          final track = playlist[currentIndex];
+          final mins = dur.inMinutes;
+          final secs = dur.inSeconds % 60;
+          final formatted = '$mins:${secs.toString().padLeft(2, '0')}';
 
-    _audioPlayer.onPlayerComplete.listen((event) {
-      next();
+          if (track.durationSeconds != dur.inSeconds) {
+            playlist[currentIndex] = MusicTrack(
+              id: track.id,
+              title: track.title,
+              artist: track.artist,
+              duration: formatted,
+              durationSeconds: dur.inSeconds,
+              icon: track.icon,
+              color: track.color,
+              filePath: track.filePath,
+              price: track.price,
+            );
+          }
+        }
+        notifyListeners();
+      }
     });
   }
 
+  // ================= CACHE DIRECTORY =================
+  Future<Directory> _getCacheDir() async {
+    final dir = await getApplicationSupportDirectory();
+    final audioDir = Directory('${dir.path}/audio_cache');
+    if (!await audioDir.exists()) {
+      await audioDir.create(recursive: true);
+    }
+    return audioDir;
+  }
+
+  // ================= BUILD AUDIO SOURCE =================
+  /// Buat AudioSource dengan caching untuk URL, atau asset untuk lokal.
+  Future<AudioSource> _buildSource(String path, String trackId) async {
+    // Cek cache dulu
+    if (_sourceCache.containsKey(path)) {
+      return _sourceCache[path]!;
+    }
+
+    AudioSource source;
+
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      // Gunakan LockCachingAudioSource: download sambil putar, cache permanen
+      final cacheDir = await _getCacheDir();
+      final fileName = 'track_${trackId.isNotEmpty ? trackId : path.hashCode}.mp3';
+      final file = File('${cacheDir.path}/$fileName');
+
+      source = LockCachingAudioSource(
+        Uri.parse(path),
+        cacheFile: file,
+        tag: trackId,
+      );
+    } else {
+      // Asset lokal
+      source = AudioSource.asset(path);
+    }
+
+    _sourceCache[path] = source;
+    return source;
+  }
+
+  // ================= LOAD PLAYLIST =================
   Future<void> reloadPlaylist() async {
     List<MusicTrack> firestoreTracks = [];
     try {
@@ -159,6 +206,7 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
 
     final customTracks = await StorageService.loadCustomMusicTracks();
     playlist = [...defaultPlaylist, ...firestoreTracks, ...customTracks];
+    _sourceCache.clear();
     notifyListeners();
   }
 
@@ -184,13 +232,56 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     if (idx >= 0) {
       currentIndex = idx;
     }
-    _prepareTrack(currentIndex, autoPlay: false);
+    notifyListeners();
+
+    // Preload lagu pertama di background agar siap saat play
+    _prepareSource(currentIndex);
   }
 
+  // ================= PRELOAD =================
+  Future<void> _prepareSource(int index) async {
+    if (index < 0 || index >= playlist.length) return;
+    if (_isPreparing) return;
+
+    try {
+      final track = playlist[index];
+      final path = formatUrl(track.filePath);
+
+      if (_preparedPath == path && _isPrepared) {
+        totalDuration = Duration(seconds: track.durationSeconds);
+        notifyListeners();
+        return;
+      }
+
+      _isPreparing = true;
+
+      final source = await _buildSource(path, track.id);
+      await _player.setAudioSource(source);
+
+      _preparedPath = path;
+      _isPrepared = true;
+      currentPosition = Duration.zero;
+      notifyListeners();
+    } catch (e) {
+      _isPrepared = false;
+      _preparedPath = null;
+      debugPrint("Preload error: $e");
+    } finally {
+      _isPreparing = false;
+    }
+  }
+
+  /// Dipanggil saat masuk ke halaman Audio Player
+  Future<void> preloadCurrent() async {
+    if (_isPrepared) return;
+    await _prepareSource(currentIndex);
+  }
+
+  // ================= OWNERSHIP =================
   bool isTrackOwned(String title) {
     if (title.isEmpty) return false;
     final track = playlist.firstWhere(
-      (t) => t.title.toLowerCase() == title.toLowerCase(),
+          (t) => t.title.toLowerCase() == title.toLowerCase(),
       orElse: () => MusicTrack(title: '', artist: '', duration: '', durationSeconds: 0, icon: Icons.music_note, color: Colors.teal, filePath: '', price: 0),
     );
     if (track.price <= 0) return true;
@@ -219,32 +310,27 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<void> _prepareTrack(int index, {bool autoPlay = true}) async {
-    await _audioPlayer.stop();
-    if (index >= 0 && index < playlist.length) {
-      currentIndex = index;
-    }
-    currentPosition = Duration.zero;
-    totalDuration = Duration(seconds: current.durationSeconds);
-    notifyListeners();
-
-    if (autoPlay) {
-      playAudio();
-    }
-  }
-
+  // ================= PLAYBACK CONTROL =================
   Future<void> playAudio({bool forcePlay = false}) async {
-    if (!forcePlay && current.price > 0 && !isTrackOwned(current.title)) return;
+    if (!forcePlay && current.price > 0 && !isTrackOwned(current.title)) {
+      debugPrint("Track terkunci: ${current.title} (${current.price} XP)");
+      return;
+    }
 
     try {
-      await _audioPlayer.stop();
-      String path = formatUrl(current.filePath);
-
-      if (path.startsWith('http://') || path.startsWith('https://')) {
-        await _audioPlayer.play(UrlSource(path));
-      } else {
-        await _audioPlayer.play(AssetSource(path));
+      if (!_isPrepared) {
+        await _prepareSource(currentIndex);
       }
+
+      // Jika sudah selesai, seek ke awal
+      if (totalDuration.inSeconds > 0 && currentPosition >= totalDuration) {
+        await _player.seek(Duration.zero);
+      }
+
+      // Langsung play — source sudah siap
+      _player.play(); // tidak di-await agar UI langsung respon
+      isPlaying = true;
+      notifyListeners();
       StorageService.saveSelectedMusic(current.title);
     } catch (e) {
       isPlaying = false;
@@ -253,51 +339,74 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void togglePlay({bool forcePlay = false}) {
-    if (!forcePlay && current.price > 0 && !isTrackOwned(current.title)) return;
+  Future<void> togglePlay({bool forcePlay = false}) async {
+    if (!forcePlay && current.price > 0 && !isTrackOwned(current.title)) {
+      debugPrint("Track terkunci, tidak bisa toggle: ${current.title}");
+      return;
+    }
 
     if (isPlaying) {
-      _audioPlayer.pause();
+      await _player.pause();
+      isPlaying = false;
+      notifyListeners();
     } else {
-      if (currentPosition == Duration.zero) {
-        playAudio(forcePlay: forcePlay);
-      } else {
-        _audioPlayer.resume();
-      }
+      await playAudio(forcePlay: forcePlay);
     }
   }
 
-  void next() {
+  Future<void> selectTrack(int index, {bool forcePlay = false}) async {
+    if (index < 0 || index >= playlist.length) return;
+
+    if (index == currentIndex && isPlaying) {
+      await togglePlay(forcePlay: forcePlay);
+      return;
+    }
+
+    if (index == currentIndex && !isPlaying) {
+      await playAudio(forcePlay: forcePlay);
+      return;
+    }
+
+    currentIndex = index;
+    _isPrepared = false;
+    _preparedPath = null;
+    currentPosition = Duration.zero;
+    totalDuration = Duration(seconds: current.durationSeconds);
+    notifyListeners();
+
+    if (forcePlay || current.price <= 0 || isTrackOwned(current.title)) {
+      await _prepareSource(index);
+      await playAudio(forcePlay: forcePlay);
+    }
+  }
+
+  Future<void> next() async {
+    if (playlist.isEmpty) return;
     int nextIndex = (currentIndex + 1) % playlist.length;
-    _prepareTrack(nextIndex);
+    await selectTrack(nextIndex, forcePlay: true);
   }
 
-  void prev() {
+  Future<void> prev() async {
+    if (playlist.isEmpty) return;
     int prevIndex = (currentIndex - 1 + playlist.length) % playlist.length;
-    _prepareTrack(prevIndex);
-  }
-
-  void selectTrack(int index, {bool forcePlay = false}) {
-    _prepareTrack(index, autoPlay: forcePlay);
-    if (!forcePlay) {
-      if (current.price > 0 && !isTrackOwned(current.title)) {
-        _audioPlayer.pause();
-      } else {
-        playAudio();
-      }
-    }
+    await selectTrack(prevIndex, forcePlay: true);
   }
 
   void stop() {
-    _audioPlayer.stop();
+    _player.stop();
     isPlaying = false;
+    _isPrepared = false;
+    _preparedPath = null;
     notifyListeners();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _audioPlayer.dispose();
+    _stateSub?.cancel();
+    _posSub?.cancel();
+    _durSub?.cancel();
+    _player.dispose();
     super.dispose();
   }
 }

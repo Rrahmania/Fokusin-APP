@@ -23,7 +23,6 @@ class MusicPlayerScreen extends StatelessWidget {
         final service = MusicService.instance;
         final current = service.current;
 
-        // Cek apakah lagu terkunci (berbayar & belum dibeli)
         final isLocked = current.price > 0 && !service.isTrackOwned(current.title);
 
         final totalSecs = service.totalDuration.inSeconds > 0
@@ -44,17 +43,15 @@ class MusicPlayerScreen extends StatelessWidget {
               builder: (context, constraints) {
                 final isLandscape = constraints.maxWidth > constraints.maxHeight;
 
-                // ==================== WIDGET PLAYER (ATAS) ====================
                 final playerWidget = Column(
-                  mainAxisSize: MainAxisSize.min, // Penting: agar tidak memaksa tinggi maksimal
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     const SizedBox(height: 20),
-                    // Kotak Album / Gambar
                     Stack(
                       alignment: Alignment.center,
                       children: [
                         Container(
-                          width: isLandscape ? 140 : 200, // Sedikit diperkecil agar aman
+                          width: isLandscape ? 140 : 200,
                           height: isLandscape ? 140 : 200,
                           decoration: BoxDecoration(
                             color: isLocked ? Colors.grey[700] : current.color,
@@ -79,12 +76,10 @@ class MusicPlayerScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    // Judul & Artis
                     Text(current.title, style: TextStyle(fontSize: isLandscape ? 18 : 22, fontWeight: FontWeight.bold, color: AppTheme.txt), textAlign: TextAlign.center),
                     const SizedBox(height: 5),
                     Text(current.artist, style: TextStyle(color: AppTheme.txtGrey, fontSize: isLandscape ? 12 : 14)),
                     const SizedBox(height: 20),
-                    // Progress Bar
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 30),
                       child: Column(
@@ -114,7 +109,7 @@ class MusicPlayerScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
 
-                    // ==================== TOMBOL AKSI (PLAY / BELI) ====================
+                    // ================= PERBAIKAN BUG 1: Tombol beli =================
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24),
                       child: Row(
@@ -127,23 +122,28 @@ class MusicPlayerScreen extends StatelessWidget {
                           ),
                           const SizedBox(width: 15),
 
-                          // TOMBOL UTAMA
                           if (isLocked)
-                            Expanded( // Menggunakan Expanded agar tombol beli lebar dan tidak terpotong
+                            Expanded(
                               child: ElevatedButton(
                                 onPressed: () async {
-                                  bool success = await service.purchaseTrack(service.currentIndex);
+                                  final success = await service.purchaseTrack(service.currentIndex);
                                   if (success) {
-                                    service.togglePlay();
+                                    await service.playAudio(forcePlay: true);
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Musik berhasil dibeli! 🎉'), backgroundColor: Colors.green),
+                                        const SnackBar(
+                                          content: Text('Musik berhasil dibeli & diputar! 🎉'),
+                                          backgroundColor: Colors.green,
+                                        ),
                                       );
                                     }
                                   } else {
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('XP tidak cukup untuk membeli musik ini.'), backgroundColor: Colors.red),
+                                        const SnackBar(
+                                          content: Text('XP tidak cukup untuk membeli musik ini.'),
+                                          backgroundColor: Colors.red,
+                                        ),
                                       );
                                     }
                                   }
@@ -179,7 +179,6 @@ class MusicPlayerScreen extends StatelessWidget {
                   ],
                 );
 
-                // ==================== WIDGET PLAYLIST (BAWAH) ====================
                 final playlistWidget = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -255,13 +254,11 @@ class MusicPlayerScreen extends StatelessWidget {
                   ],
                 );
 
-                // ==================== LAYOUT RESPONSIF ====================
                 if (isLandscape) {
                   return Row(
                     children: [
                       Expanded(
                           flex: 5,
-                          // PENTING: Bungkus playerWidget dengan ScrollView agar tidak overflow
                           child: SingleChildScrollView(
                             child: playerWidget,
                           )
@@ -271,14 +268,12 @@ class MusicPlayerScreen extends StatelessWidget {
                   );
                 }
 
-                // MODE PORTRAIT: Bungkus playerWidget dengan ScrollView
                 return SingleChildScrollView(
                   child: Column(
                     children: [
                       playerWidget,
-                      // Playlist di dalam ScrollView utama
                       SizedBox(
-                        height: 400, // Beri tinggi eksplisit agar list bisa di-scroll
+                        height: 400,
                         child: playlistWidget,
                       ),
                     ],

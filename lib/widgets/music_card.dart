@@ -13,9 +13,9 @@ class MusicCard extends StatelessWidget {
       builder: (context, _) {
         final current = MusicService.instance.current;
         final isPlaying = MusicService.instance.isPlaying;
+        final isLocked = current.price > 0 && !MusicService.instance.isTrackOwned(current.title);
 
         return GestureDetector(
-          // Jika area selain tombol diketuk, buka layar musik
           onTap: () {
             Navigator.push(
                 context,
@@ -32,7 +32,6 @@ class MusicCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                // Icon Album
                 Container(
                   width: 54,
                   height: 54,
@@ -44,7 +43,6 @@ class MusicCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 16),
 
-                // Teks Judul & Status
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -57,27 +55,41 @@ class MusicCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                          isPlaying ? 'Sedang diputar • Tap to open' : '${current.artist} • Tap to play',
+                          isLocked
+                              ? 'Terkunci • ${current.price} XP • Tap to open'
+                              : (isPlaying ? 'Sedang diputar • Tap to open' : '${current.artist} • Tap to play'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: isPlaying ? AppTheme.primary : AppTheme.txtGrey, fontSize: 12)
+                          style: TextStyle(
+                              color: isLocked
+                                  ? Colors.orange
+                                  : (isPlaying ? AppTheme.primary : AppTheme.txtGrey),
+                              fontSize: 12)
                       ),
                     ],
                   ),
                 ),
 
-                // TOMBOL PLAY / PAUSE BARU
+                // ================= PERBAIKAN BUG 1: Tombol play =================
                 IconButton(
                   onPressed: () {
-                    // Memanggil fungsi toggle dari service
-                    MusicService.instance.togglePlay();
+                    if (isLocked) {
+                      Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const MusicPlayerScreen())
+                      );
+                    } else {
+                      MusicService.instance.togglePlay();
+                    }
                   },
                   icon: Icon(
-                    isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
-                    color: AppTheme.primary,
+                    isLocked
+                        ? Icons.lock_outline_rounded
+                        : (isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded),
+                    color: isLocked ? Colors.orange : AppTheme.primary,
                     size: 40,
                   ),
-                  tooltip: isPlaying ? 'Pause' : 'Play',
+                  tooltip: isLocked ? 'Buka untuk beli' : (isPlaying ? 'Pause' : 'Play'),
                 ),
               ],
             ),

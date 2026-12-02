@@ -26,6 +26,7 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
   String selectedMusic = 'Lo-fi Focus';
 
   Timer? _timer;
+  DateTime? _endTime; // Sumber kebenaran waktu berakhir
 
   StreamSubscription<ScreenStatus>? _screenLockSubscription;
   bool _isScreenLocked = false;
@@ -74,12 +75,15 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _syncTimerState() async {
     final endTime = await StorageService.getPomodoroEndTime();
     if (endTime != null) {
+      _endTime = endTime;
       final diff = endTime.difference(DateTime.now()).inSeconds;
       if (diff <= 0) {
         _onComplete();
       } else {
         remainingSeconds = diff;
         notifyListeners();
+        // Pastikan ticker berjalan setelah resume
+        if (isRunning) _startTicker();
       }
     }
   }
@@ -88,9 +92,9 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     isRunning = false;
     isFailed = true;
+    _endTime = null;
     StorageService.clearPomodoroTimer();
 
-    // GETARAN SAAT GAGAL
     Vibration.hasVibrator().then((bool? hasVibrator) {
       if (hasVibrator == true) {
         Vibration.vibrate(pattern: [500, 200, 500, 200, 500]);
@@ -104,6 +108,7 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     isRunning = false;
     isFailed = false;
+    _endTime = null;
     selectedMinutes = minutes;
     selectedSeconds = 0;
     remainingSeconds = minutes * 60;
@@ -117,6 +122,7 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     isRunning = false;
     isFailed = false;
+    _endTime = null;
     selectedMinutes = minutes;
     selectedSeconds = seconds;
     remainingSeconds = minutes * 60 + seconds;
@@ -154,27 +160,45 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
     isFailed = false;
     notifyListeners();
 
-    final endTime = DateTime.now().add(Duration(seconds: remainingSeconds));
-    StorageService.savePomodoroEndTime(endTime);
+    _endTime = DateTime.now().add(Duration(seconds: remainingSeconds));
+    StorageService.savePomodoroEndTime(_endTime!);
 
     _startTicker();
   }
 
+  // ================= PERBAIKAN BUG 3: Ticker berbasis endTime =================
   void _startTicker() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) async {
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (t) async {
       if (!isRunning || isFailed) {
         t.cancel();
         return;
       }
 
-      final endTime = await StorageService.getPomodoroEndTime();
-      if (endTime != null) {
-        final diff = endTime.difference(DateTime.now()).inSeconds;
-        if (diff <= 0) {
-          t.cancel();
-          _onComplete();
+      DateTime? end = _endTime;
+      if (end == null) {
+        end = await StorageService.getPomodoroEndTime();
+        _endTime = end;
+      }
+
+      if (end == null) {
+        if (remainingSeconds > 0) {
+          remainingSeconds--;
+          notifyListeners();
         } else {
+          t.cancel();
+        }
+        return;
+      }
+
+      final diff = end.difference(DateTime.now()).inSeconds;
+      if (diff <= 0) {
+        t.cancel();
+        remainingSeconds = 0;
+        notifyListeners();
+        _onComplete();
+      } else {
+        if (remainingSeconds != diff) {
           remainingSeconds = diff;
           notifyListeners();
         }
@@ -185,6 +209,7 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
   void pause() {
     _timer?.cancel();
     isRunning = false;
+    _endTime = null;
     StorageService.clearPomodoroTimer();
     notifyListeners();
   }
@@ -193,6 +218,7 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
     _timer?.cancel();
     isRunning = false;
     isFailed = false;
+    _endTime = null;
     remainingSeconds = selectedMinutes * 60 + selectedSeconds;
     StorageService.clearPomodoroTimer();
     notifyListeners();
@@ -209,10 +235,10 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
 
     isRunning = false;
     remainingSeconds = 0;
+    _endTime = null;
     StorageService.clearPomodoroTimer();
     notifyListeners();
 
-    // MAIN ALARM
     try {
       await _alarmPlayer.setReleaseMode(ReleaseMode.loop);
       await _alarmPlayer.play(AssetSource('sounds/alarm.mp3'));

@@ -3,7 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'dart:math';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
-import '../models/gang_model.dart'; // PENTING: Import model yang baru
+import '../models/gang_model.dart';
 import 'gang_timer_screen.dart';
 import 'gang_chat_screen.dart';
 
@@ -32,7 +32,6 @@ class _GangScreenState extends State<GangScreen> {
     }
   }
 
-  // Update status online
   Future<void> _updateOnlineStatus(bool isOnline) async {
     if (currentUser.isEmpty || currentUser == 'User') return;
     try {
@@ -60,7 +59,6 @@ class _GangScreenState extends State<GangScreen> {
     return String.fromCharCodes(Iterable.generate(6, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
   }
 
-  // ================= FUNGSI WHEEL PICKER HARI =================
   Future<int?> _showDayPicker(int currentDays) async {
     int tempSelectedDay = currentDays;
     return showModalBottomSheet<int>(
@@ -187,6 +185,7 @@ class _GangScreenState extends State<GangScreen> {
     );
   }
 
+  // ================= PERBAIKAN OVERFLOW DI SINI =================
   void createGang() {
     final nameController = TextEditingController();
     final descriptionController = TextEditingController();
@@ -212,25 +211,31 @@ class _GangScreenState extends State<GangScreen> {
                     const SizedBox(height: 12),
                     TextField(controller: descriptionController, maxLines: 2, decoration: const InputDecoration(labelText: 'Deskripsi', hintText: 'Apa tujuan Gang ini?', prefixIcon: Icon(Icons.description))),
                     const SizedBox(height: 16),
+
+                    // Kategori Gang Dropdown
                     DropdownButtonFormField<String>(
                       value: selectedCategory,
+                      isExpanded: true, // Mencegah overflow
                       decoration: const InputDecoration(labelText: 'Kategori Gang', prefixIcon: Icon(Icons.category)),
                       items: const [
-                        DropdownMenuItem(value: 'Belajar', child: Text('Belajar')),
-                        DropdownMenuItem(value: 'Bekerja', child: Text('Bekerja')),
-                        DropdownMenuItem(value: 'Olahraga', child: Text('Olahraga')),
-                        DropdownMenuItem(value: 'Hobi', child: Text('Hobi')),
+                        DropdownMenuItem(value: 'Belajar', child: Text('Belajar', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'Bekerja', child: Text('Bekerja', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'Olahraga', child: Text('Olahraga', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'Hobi', child: Text('Hobi', overflow: TextOverflow.ellipsis)),
                       ],
                       onChanged: (val) { if (val != null) setDialogState(() => selectedCategory = val); },
                     ),
                     const SizedBox(height: 16),
+
+                    // Tipe Gang Dropdown (INI YANG OVERFLOW)
                     DropdownButtonFormField<String>(
                       value: selectedGangType,
+                      isExpanded: true, // Mencegah overflow pada dropdown
                       decoration: const InputDecoration(labelText: 'Tipe Gang', prefixIcon: Icon(Icons.timer)),
                       items: const [
-                        DropdownMenuItem(value: 'weekly', child: Text('Mingguan (Target Sesi)')),
-                        DropdownMenuItem(value: 'daily', child: Text('Beberapa Hari')),
-                        DropdownMenuItem(value: 'one-time', child: Text('Sekali Selesai (Langsung Bubar)')),
+                        DropdownMenuItem(value: 'weekly', child: Text('Mingguan (Target Sesi)', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'daily', child: Text('Beberapa Hari', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'one-time', child: Text('Sekali Selesai (Langsung Bubar)', overflow: TextOverflow.ellipsis)),
                       ],
                       onChanged: (val) { if (val != null) setDialogState(() => selectedGangType = val); },
                     ),
@@ -424,7 +429,7 @@ class _GangScreenState extends State<GangScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Expanded(child: Text(gang.name, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AppTheme.txt))),
+                          Expanded(child: Text(gang.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AppTheme.txt))),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
@@ -506,7 +511,7 @@ class _GangScreenState extends State<GangScreen> {
                           ),
                           title: Row(
                             children: [
-                              Text(member, style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.bold)),
+                              Flexible(child: Text(member, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.txt, fontWeight: FontWeight.bold))),
                               if (member.toLowerCase() == gang.leader.toLowerCase()) ...[
                                 const SizedBox(width: 4),
                                 Icon(Icons.shield, color: AppTheme.primary, size: 16),
@@ -522,7 +527,7 @@ class _GangScreenState extends State<GangScreen> {
                         const Divider(height: 32),
                         Text('Permintaan Bergabung', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.txt)),
                         ...gang.pendingMembers.map((m) => ListTile(
-                          title: Text(m),
+                          title: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
                           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                             IconButton(onPressed: () => refreshSheet(() => approveMember(gang, m)), icon: const Icon(Icons.check, color: Colors.green)),
                             IconButton(onPressed: () => refreshSheet(() => rejectMember(gang, m)), icon: const Icon(Icons.close, color: Colors.red)),
@@ -540,7 +545,6 @@ class _GangScreenState extends State<GangScreen> {
     );
   }
 
-  // --- WIDGET TAB, CARD, EMPTY STATE ---
   Widget _tabButton(String label, int index) {
     final active = selectedTab == index;
     return OutlinedButton(
@@ -551,8 +555,12 @@ class _GangScreenState extends State<GangScreen> {
         side: BorderSide(color: active ? AppTheme.primary : AppTheme.border, width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
       ),
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ),
     );
   }
 
@@ -563,34 +571,89 @@ class _GangScreenState extends State<GangScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
+      decoration: BoxDecoration(
+        color: AppTheme.card,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.border, width: 1.5),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(width: 48, height: 48, decoration: BoxDecoration(color: AppTheme.lightTeal, borderRadius: BorderRadius.circular(14)), child: Icon(Icons.groups, color: AppTheme.primary, size: 27)),
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(color: AppTheme.lightTeal, borderRadius: BorderRadius.circular(14)),
+                child: Icon(Icons.groups, color: AppTheme.primary, size: 27),
+              ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(gang.name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                    Text(
+                      gang.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.txt),
+                    ),
                     const SizedBox(height: 4),
-                    Text('Leader: ${gang.leader} • ${gang.focusDuration}m', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                    Text(
+                      'Leader: ${gang.leader} • ${gang.focusDuration}m',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: AppTheme.txtGrey),
+                    ),
                   ],
                 ),
               ),
-              if (mine) IconButton(onPressed: () => openGang(gang), icon: Icon(Icons.more_horiz, color: AppTheme.primary)),
+              if (mine)
+                IconButton(
+                  onPressed: () => openGang(gang),
+                  icon: Icon(Icons.more_horiz, color: AppTheme.primary),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                ),
             ],
           ),
           const SizedBox(height: 16),
-          Text(gang.description, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey, height: 1.5)),
+          Text(
+            gang.description,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: AppTheme.txtGrey, height: 1.5),
+          ),
           const SizedBox(height: 20),
           if (mine)
-            SizedBox(width: double.infinity, height: 48, child: ElevatedButton.icon(onPressed: () => openGang(gang), icon: const Icon(Icons.meeting_room), label: Text(leader ? 'Kelola Gang' : 'Masuk Room Gang')))
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton.icon(
+                onPressed: () => openGang(gang),
+                icon: const Icon(Icons.meeting_room, size: 18),
+                label: Text(
+                  leader ? 'Kelola Gang' : 'Masuk Room Gang',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            )
           else
-            SizedBox(width: double.infinity, height: 48, child: OutlinedButton.icon(onPressed: isPending ? null : () => requestToJoin(gang), icon: Icon(isPending ? Icons.hourglass_top : Icons.person_add), label: Text(isPending ? 'Menunggu Persetujuan' : 'Minta Bergabung'))),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: OutlinedButton.icon(
+                onPressed: isPending ? null : () => requestToJoin(gang),
+                icon: Icon(isPending ? Icons.hourglass_top : Icons.person_add, size: 18),
+                label: Text(
+                  isPending ? 'Menunggu Persetujuan' : 'Minta Bergabung',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -623,7 +686,6 @@ class _GangScreenState extends State<GangScreen> {
         final docs = snapshot.data?.docs ?? [];
         final now = DateTime.now();
 
-        // Filter Gang yang belum expired
         final allGangs = docs.map((doc) => GangData.fromFirestore(doc.data() as Map<String, dynamic>, doc.id))
             .where((gang) => gang.expiresAt == null || gang.expiresAt!.isAfter(now))
             .toList();
@@ -649,9 +711,9 @@ class _GangScreenState extends State<GangScreen> {
 
                   Row(
                     children: [
-                      Expanded(child: SizedBox(height: 56, child: ElevatedButton.icon(onPressed: createGang, icon: const Icon(Icons.add), label: const Text('Buat Gang')))),
+                      Expanded(child: SizedBox(height: 56, child: ElevatedButton.icon(onPressed: createGang, icon: const Icon(Icons.add), label: const Text('Buat Gang', maxLines: 1, overflow: TextOverflow.ellipsis)))),
                       const SizedBox(width: 12),
-                      Expanded(child: SizedBox(height: 56, child: OutlinedButton.icon(onPressed: joinGangByCode, icon: const Icon(Icons.search), label: const Text('Join Kode'), style: OutlinedButton.styleFrom(side: BorderSide(color: AppTheme.primary, width: 1.5), foregroundColor: AppTheme.primary)))),
+                      Expanded(child: SizedBox(height: 56, child: OutlinedButton.icon(onPressed: joinGangByCode, icon: const Icon(Icons.search), label: const Text('Join Kode', maxLines: 1, overflow: TextOverflow.ellipsis), style: OutlinedButton.styleFrom(side: BorderSide(color: AppTheme.primary, width: 1.5), foregroundColor: AppTheme.primary)))),
                     ],
                   ),
                   const SizedBox(height: 24),

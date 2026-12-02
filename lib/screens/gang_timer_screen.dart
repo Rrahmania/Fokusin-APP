@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:vibration/vibration.dart';
+import 'package:screen_lock_detector/screen_lock_detector.dart';
 import '../theme/app_theme.dart';
 import '../services/storage_service.dart';
 import '../services/music_service.dart';
@@ -25,7 +26,6 @@ class GangTimerScreen extends StatefulWidget {
   State<GangTimerScreen> createState() => _GangTimerScreenState();
 }
 
-// TickerProviderStateMixin WAJIB ditambahkan untuk AnimationController
 class _GangTimerScreenState extends State<GangTimerScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   late int totalSeconds;
@@ -33,10 +33,36 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   bool isRunning = false;
   bool isFrozen = false;
   bool isFailed = false;
-  Timer? _timer;
+  bool _isCompleted = false;
 
-  Timer? _freezeTimer;
+  Timer? _timer;
+  DateTime? _endTime;
+
+  // Freeze
+  DateTime? _freezeEndTime;
+  Timer? _freezeTicker;
   int freezeRemainingSeconds = 0;
+
+  // Sticker
+  int _lastStickerTrigger = 0;
+  String activeStickerImage = '';
+  late AnimationController _stickerController;
+  final AudioPlayer _sfxPlayer = AudioPlayer();
+
+  // Gang Music
+  String? _gangMusicTrackId;
+  bool _gangMusicIsPlaying = false;
+
+  // Session state
+  String? _sessionStatus;
+  String? _sessionFailedBy;
+  bool _hasShownFailedDialog = false;
+
+  // Screen Lock / Sleep detection
+  StreamSubscription<ScreenStatus>? _screenLockSub;
+  bool _isScreenLocked = false;
+  Timer? _appPausedTimer;
+  bool _isHandlingExit = false;
 
   int userXp = 0;
   String currentUser = 'User';
@@ -47,11 +73,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
 
   int get rewardXp => widget.durationMinutes * xpPerMinute;
 
-  String activeStickerImage = '';
-  late AnimationController _stickerController;
-  final AudioPlayer _sfxPlayer = AudioPlayer();
-
-  bool _isCompleted = false;
+  StreamSubscription<DocumentSnapshot>? _gangSubscription;
 
   final List<Map<String, String>> stickerList = [
     {'image': 'assets/images/happy.jpeg', 'sound': 'happy.mp3'},
@@ -77,39 +99,257 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     _loadUser();
     MusicService.instance.addListener(_onMusicChanged);
 
-    // LISTENER FIREBASE UNTUK SINKRONISASI TIMER ANTAR AKUN
-    FirebaseFirestore.instance
+    // Screen lock detection untuk bedakan sleep vs keluar aplikasi
+    ScreenLockDetector.checkScreenStatus().then((status) {
+      _isScreenLocked = (status == ScreenStatus.locked);
+    });
+    _screenLockSub = ScreenLockDetector.statusStream.listen((status) {
+      _isScreenLocked = (status == ScreenStatus.locked);
+    });
+
+    _gangSubscription = FirebaseFirestore.instance
         .collection('gangs')
         .doc(widget.gangId)
         .snapshots()
-        .listen((snapshot) {
-      if (!snapshot.exists) return;
-      final data = snapshot.data() as Map<String, dynamic>;
-      final endTimestamp = data['timerEndTime'] as Timestamp?;
+        .listen(_onGangSnapshot);
+  }
 
-      if (endTimestamp != null && !_isCompleted && !isFailed) {
-        final endTime = endTimestamp.toDate();
-        final diff = endTime.difference(DateTime.now()).inSeconds;
-
-        if (diff > 0) {
-          if (!isRunning) _startTicker();
-          if (mounted) {
-            setState(() {
-              isRunning = true;
-              remainingSeconds = diff;
-            });
-          }
-        } else if (diff <= 0 && isRunning) {
-          _timer?.cancel();
-          _isCompleted = true;
-          _completeGangSession();
-        }
-      } else if (endTimestamp == null && isRunning) {
-        // Jika timer di-pause atau dihapus oleh leader/anggota lain
-        _timer?.cancel();
-        if (mounted) setState(() => isRunning = false);
+  // ================= SINKRONISASI REAL-TIME =================
+  void _onGangSnapshot(DocumentSnapshot snapshot) {
+    if (!snapshot.exists) {
+      if (!_isCompleted && !_hasShownFailedDialog) {
+        _hasShownFailedDialog = true;
+        _showGangDeletedDialog();
       }
+      return;
+    }
+    final data = snapshot.data() as Map<String, dynamic>?;
+    if (data == null) return;
+
+    final status = data['sessionStatus'] as String? ?? 'idle';
+    final failedBy = data['sessionFailedBy'] as String?;
+    final endTimestamp = data['timerEndTime'] as Timestamp?;
+    final paused = data['timerPaused'] as bool? ?? false;
+    final savedRemaining = (data['timerRemainingSeconds'] as num?)?.toInt();
+
+    // 1. Cek status sesi
+    if (status == 'failed' && !_hasShownFailedDialog) {
+      _hasShownFailedDialog = true;
+      _sessionFailedBy = failedBy;
+      _handleSessionFailed(failedBy ?? 'Anggota lain');
+      return;
+    }
+
+    if (status == 'running' && _hasShownFailedDialog) {
+      _hasShownFailedDialog = false;
+      setState(() {
+        isFailed = false;
+        _sessionFailedBy = null;
+      });
+    }
+
+    // 2. Timer
+    if (endTimestamp != null && !_isCompleted && !isFailed) {
+      final endTime = endTimestamp.toDate();
+      _endTime = endTime;
+      final diff = endTime.difference(DateTime.now()).inSeconds;
+
+      if (diff > 0) {
+        if (!isRunning) _startTicker();
+        if (mounted) {
+          setState(() {
+            isRunning = true;
+            remainingSeconds = diff;
+          });
+        }
+      } else if (diff <= 0 && (isRunning || remainingSeconds > 0)) {
+        _timer?.cancel();
+        _isCompleted = true;
+        _completeGangSession();
+      }
+    } else if (paused && savedRemaining != null && !isFailed) {
+      _timer?.cancel();
+      _endTime = null;
+      if (mounted) {
+        setState(() {
+          isRunning = false;
+          remainingSeconds = savedRemaining;
+        });
+      }
+    } else if (endTimestamp == null && !paused && isRunning) {
+      _timer?.cancel();
+      _endTime = null;
+      if (mounted) setState(() => isRunning = false);
+    }
+
+    // 3. Freeze
+    final freezeTimestamp = data['freezeEndTime'] as Timestamp?;
+    if (freezeTimestamp != null) {
+      final freezeEnd = freezeTimestamp.toDate();
+      if (freezeEnd.isAfter(DateTime.now())) {
+        _freezeEndTime = freezeEnd;
+        if (!isFrozen) {
+          setState(() => isFrozen = true);
+          _startFreezeTicker();
+        }
+      } else {
+        if (isFrozen) {
+          _stopFreezeTicker();
+          if (mounted) setState(() => isFrozen = false);
+        }
+      }
+    } else {
+      if (isFrozen) {
+        _stopFreezeTicker();
+        if (mounted) setState(() => isFrozen = false);
+      }
+    }
+
+    // 4. Sticker
+    final trigger = (data['stickerTrigger'] as num?)?.toInt() ?? 0;
+    if (trigger > _lastStickerTrigger) {
+      _lastStickerTrigger = trigger;
+      final sticker = data['lastSticker'] as Map<String, dynamic>?;
+      if (sticker != null) {
+        final image = sticker['image'] as String? ?? '';
+        final sound = sticker['sound'] as String? ?? '';
+        final sender = sticker['sender'] as String? ?? '';
+        final stickerSessionId = sticker['sessionId'] as String? ?? '';
+        final currentSessionId = data['sessionId'] as String? ?? '';
+        if (sender != currentUser &&
+            image.isNotEmpty &&
+            stickerSessionId == currentSessionId) {
+          _showReceivedSticker(image, sound);
+        }
+      }
+    }
+
+    // 5. Gang Music
+    final musicTrackId = data['gangMusicTrackId'] as String?;
+    final musicIsPlaying = data['gangMusicIsPlaying'] as bool? ?? false;
+
+    if (musicTrackId != null && musicIsPlaying) {
+      if (_gangMusicTrackId != musicTrackId || !_gangMusicIsPlaying) {
+        _gangMusicTrackId = musicTrackId;
+        _gangMusicIsPlaying = true;
+        _syncGangMusic(musicTrackId);
+      }
+    } else if (!musicIsPlaying && _gangMusicIsPlaying) {
+      _gangMusicIsPlaying = false;
+      _gangMusicTrackId = null;
+      MusicService.instance.stop();
+    }
+  }
+
+  // ================= HANDLE SESSION FAILED =================
+  void _handleSessionFailed(String failedBy) {
+    if (!mounted) return;
+    _timer?.cancel();
+    _isCompleted = false;
+    MusicService.instance.stop();
+    _updateFocusingStatus(false);
+
+    setState(() {
+      isRunning = false;
+      isFailed = true;
+      remainingSeconds = totalSeconds;
     });
+
+    // Getar & suara HANYA jika yang gagal BUKAN diri sendiri
+    if (failedBy != currentUser) {
+      Vibration.hasVibrator().then((has) {
+        if (has == true) {
+          Vibration.vibrate(pattern: [1000, 500, 1000, 500, 1000]);
+        }
+      });
+      _sfxPlayer.stop().then((_) {
+        _sfxPlayer.setReleaseMode(ReleaseMode.loop);
+        _sfxPlayer.play(AssetSource('sounds/alarm.mp3'));
+      });
+    }
+  }
+
+  void _stopAlarmAndVibration() {
+    _sfxPlayer.stop();
+    Vibration.cancel();
+  }
+
+  void _showGangDeletedDialog() {
+    if (!mounted) return;
+    _stopAlarmAndVibration();
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const Text('Gang Selesai 🎉'),
+        content: const Text('Gang ini telah selesai dan dibubarkan.'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              Navigator.pop(context);
+            },
+            child: const Text('Kembali'),
+          )
+        ],
+      ),
+    );
+  }
+
+  // ================= MUSIK GANG =================
+  Future<void> _syncGangMusic(String trackId) async {
+    final idx = MusicService.instance.playlist.indexWhere((t) => t.id == trackId);
+    if (idx < 0) return;
+    if (MusicService.instance.currentIndex == idx && MusicService.instance.isPlaying) return;
+    await MusicService.instance.selectTrack(idx, forcePlay: true);
+  }
+
+  void _showReceivedSticker(String imagePath, String soundFile) {
+    if (mounted) setState(() => activeStickerImage = imagePath);
+    _stickerController.forward(from: 0);
+    if (soundFile.isNotEmpty) {
+      _sfxPlayer.stop().then((_) {
+        _sfxPlayer.setReleaseMode(ReleaseMode.release);
+        _sfxPlayer.play(AssetSource('sounds/$soundFile'));
+      });
+    }
+  }
+
+  Future<void> _sendSticker(String imagePath, String soundFile) async {
+    if (isFailed) return;
+    setState(() => activeStickerImage = imagePath);
+    _stickerController.forward(from: 0);
+
+    try {
+      await _sfxPlayer.stop();
+      await _sfxPlayer.setReleaseMode(ReleaseMode.release);
+      await _sfxPlayer.play(AssetSource('sounds/$soundFile'));
+    } catch (e) {
+      debugPrint("Gagal memutar suara SFX: $e");
+    }
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .get();
+      final sessionId = doc.data()?['sessionId'] ?? '';
+
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({
+        'lastSticker': {
+          'image': imagePath,
+          'sound': soundFile,
+          'sender': currentUser,
+          'sessionId': sessionId,
+        },
+        'stickerTrigger': FieldValue.increment(1),
+      });
+    } catch (e) {
+      debugPrint("Gagal kirim sticker: $e");
+    }
   }
 
   void _onMusicChanged() {
@@ -130,16 +370,18 @@ class _GangTimerScreenState extends State<GangTimerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    _freezeTimer?.cancel();
+    _freezeTicker?.cancel();
+    _appPausedTimer?.cancel();
+    _screenLockSub?.cancel();
     _stickerController.dispose();
     _sfxPlayer.stop();
     _sfxPlayer.dispose();
     MusicService.instance.removeListener(_onMusicChanged);
-    _updateFocusingStatus(false); // Matikan status fokus saat keluar
+    _gangSubscription?.cancel();
+    _updateFocusingStatus(false);
     super.dispose();
   }
 
-  // Update Status Sedang Fokus ke Firestore
   Future<void> _updateFocusingStatus(bool isFocusing) async {
     if (currentUser.isEmpty || currentUser == 'User') return;
     try {
@@ -154,36 +396,139 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     }
   }
 
+  // ================= LIFECYCLE =================
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.paused) {
-      // (Sesuaikan jika ingin menambahkan penalti keluar aplikasi)
+      if (!isRunning || _isCompleted || isFailed) return;
+
+      _appPausedTimer?.cancel();
+      // Grace period 2 detik: jika layar locked (sleep) → timer tetap jalan
+      // Jika tidak resume dalam 2 detik → dianggap keluar aplikasi
+      _appPausedTimer = Timer(const Duration(seconds: 2), () async {
+        if (!mounted) return;
+        // Jika layar locked, berarti HP sleep — jangan batalkan sesi
+        if (_isScreenLocked) return;
+        // Jika sudah resume, jangan batalkan
+        if (!_isHandlingExit) {
+          _isHandlingExit = true;
+          await _markSessionFailed();
+          _stopAlarmAndVibration();
+        }
+      });
     } else if (state == AppLifecycleState.resumed) {
-      // Sync ulang saat aplikasi dibuka
+      _appPausedTimer?.cancel();
+      _isHandlingExit = false;
+      _stopAlarmAndVibration();
+      _syncFromFirestore();
     }
   }
 
-  void _toggleTimer() async {
+  Future<void> _markSessionFailed() async {
+    try {
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({
+        'sessionStatus': 'failed',
+        'sessionFailedBy': currentUser,
+        'sessionFailedAt': FieldValue.serverTimestamp(),
+        'timerEndTime': null,
+        'timerPaused': false,
+        'freezeEndTime': null,
+        'gangMusicIsPlaying': false,
+        'gangMusicTrackId': null,
+      });
+    } catch (e) {
+      debugPrint("Gagal menandai sesi gagal: $e");
+    }
+  }
+
+  Future<void> _syncFromFirestore() async {
+    if (_isCompleted) return;
+    try {
+      final doc = await FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).get();
+      final data = doc.data();
+      if (data == null) return;
+      final status = data['sessionStatus'] as String? ?? 'idle';
+      if (status == 'failed') {
+        _hasShownFailedDialog = true;
+        _sessionFailedBy = data['sessionFailedBy'] ?? 'Anggota lain';
+        _handleSessionFailed(_sessionFailedBy!);
+        return;
+      }
+      final endTimestamp = data['timerEndTime'] as Timestamp?;
+      if (endTimestamp != null) {
+        final endTime = endTimestamp.toDate();
+        _endTime = endTime;
+        final diff = endTime.difference(DateTime.now()).inSeconds;
+        if (diff <= 0) {
+          _timer?.cancel();
+          _isCompleted = true;
+          _completeGangSession();
+        } else {
+          setState(() => remainingSeconds = diff);
+          if (!isRunning) _startTicker();
+        }
+      }
+    } catch (e) {
+      debugPrint("Sync from firestore error: $e");
+    }
+  }
+
+  // ================= TOGGLE TIMER =================
+  Future<void> _toggleTimer() async {
     if (isFailed) {
+      // RESET: hentikan getar & suara DULU (tanpa delay)
+      _stopAlarmAndVibration();
+
+      final newSessionId = DateTime.now().millisecondsSinceEpoch.toString();
+      final endTime = DateTime.now().add(Duration(seconds: totalSeconds));
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({
+        'sessionStatus': 'running',
+        'sessionFailedBy': null,
+        'sessionFailedAt': null,
+        'timerEndTime': Timestamp.fromDate(endTime),
+        'timerPaused': false,
+        'timerRemainingSeconds': totalSeconds,
+        'freezeEndTime': null,
+        'stickerTrigger': 0,
+        'lastSticker': null,
+        'sessionId': newSessionId,
+      });
+
+      if (!mounted) return;
       setState(() {
         isFailed = false;
+        isRunning = true;
+        isFrozen = false;
         remainingSeconds = totalSeconds;
-        _isCompleted = false;
+        _endTime = endTime;
+        _lastStickerTrigger = 0;
+        _hasShownFailedDialog = false;
+        _sessionFailedBy = null;
       });
+      _updateFocusingStatus(true);
+      _startTicker();
       return;
     }
 
     if (isRunning) {
-      // PAUSE: Hapus timerEndTime di Firestore
       _timer?.cancel();
-      _freezeTimer?.cancel();
+      _endTime = null;
       await FirebaseFirestore.instance
           .collection('gangs')
           .doc(widget.gangId)
-          .update({'timerEndTime': null});
-
+          .update({
+        'timerEndTime': null,
+        'timerPaused': true,
+        'timerRemainingSeconds': remainingSeconds,
+      });
       if (mounted) {
         setState(() {
           isRunning = false;
@@ -193,15 +538,21 @@ class _GangTimerScreenState extends State<GangTimerScreen>
       }
       _updateFocusingStatus(false);
     } else {
-      // START: Set timerEndTime di Firestore
       final endTime = DateTime.now().add(Duration(seconds: remainingSeconds));
+      _endTime = endTime;
+      final newSessionId = DateTime.now().millisecondsSinceEpoch.toString();
       await FirebaseFirestore.instance
           .collection('gangs')
           .doc(widget.gangId)
           .update({
+        'sessionStatus': 'running',
         'timerEndTime': Timestamp.fromDate(endTime),
+        'timerPaused': false,
+        'timerRemainingSeconds': remainingSeconds,
+        'sessionId': newSessionId,
+        'stickerTrigger': 0,
+        'lastSticker': null,
       });
-
       if (mounted) setState(() => isRunning = true);
       _updateFocusingStatus(true);
       _startTicker();
@@ -210,203 +561,110 @@ class _GangTimerScreenState extends State<GangTimerScreen>
 
   void _startTicker() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (isFrozen) return;
-      if (!isRunning || isFailed || _isCompleted) {
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
+      if (isFrozen || isFailed) return;
+      if (!isRunning || _isCompleted) {
         timer.cancel();
         return;
       }
-
-      // Ticker ini hanya untuk update UI, sisa waktu asli diambil dari Firestore Listener di initState
-      if (remainingSeconds > 0) {
-        if (mounted) setState(() => remainingSeconds--);
-      } else {
-        timer.cancel();
-      }
-    });
-  }
-
-  Future<void> _completeGangSession() async {
-    if (!mounted) return;
-    setState(() {
-      isRunning = false;
-      remainingSeconds = 0;
-    });
-    MusicService.instance.stop();
-    _updateFocusingStatus(false);
-
-    // Hapus timerEndTime di firestore
-    try {
-      await FirebaseFirestore.instance
-          .collection('gangs')
-          .doc(widget.gangId)
-          .update({'timerEndTime': null});
-    } catch (e) {}
-
-    // GETAR SAAT SELESAI
-    if (await Vibration.hasVibrator() ?? false) {
-      Vibration.vibrate(pattern: [1000, 500, 1000, 500, 1000]);
-    }
-
-    // ALARM SUARA
-    try {
-      await _sfxPlayer.stop();
-      await _sfxPlayer.setReleaseMode(ReleaseMode.loop);
-      await _sfxPlayer.play(AssetSource('sounds/alarm.mp3'));
-    } catch (e) {
-      debugPrint("Gagal memutar alarm gang: $e");
-    }
-
-    // BERI XP
-    int currentXp = await StorageService.loadXp();
-    await StorageService.saveXp(currentXp + rewardXp);
-
-    // UPDATE DATABASE GANG
-    if (widget.isOneTime) {
-      try {
-        await FirebaseFirestore.instance
-            .collection('gangs')
-            .doc(widget.gangId)
-            .delete();
-      } catch (e) {
-        debugPrint('Gagal menghapus gang one-time: $e');
-      }
-    } else {
-      try {
-        await FirebaseFirestore.instance
-            .collection('gangs')
-            .doc(widget.gangId)
-            .update({'completed': FieldValue.increment(1)});
-
-        final doc = await FirebaseFirestore.instance
-            .collection('gangs')
-            .doc(widget.gangId)
-            .get();
-        final data = doc.data();
-        if (data != null) {
-          final completed = (data['completed'] as num?)?.toInt() ?? 0;
-          final target = (data['target'] as num?)?.toInt() ?? 10;
-
-          if (completed >= target && mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('🎉 Target Gang tercapai!'),
-                backgroundColor: Colors.green,
-              ),
-            );
+      if (_endTime != null) {
+        final diff = _endTime!.difference(DateTime.now()).inSeconds;
+        if (diff <= 0) {
+          timer.cancel();
+          remainingSeconds = 0;
+          if (mounted) setState(() {});
+          _isCompleted = true;
+          _completeGangSession();
+        } else {
+          if (remainingSeconds != diff) {
+            if (mounted) setState(() => remainingSeconds = diff);
           }
         }
-      } catch (e) {
-        debugPrint('Gagal update progres gang: $e');
+      } else {
+        if (remainingSeconds > 0) {
+          if (mounted) setState(() => remainingSeconds--);
+        } else {
+          timer.cancel();
+        }
       }
-    }
-
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: Text(widget.isOneTime ? 'Gang Selesai & Bubar! 🎉' : 'Gang Focus Selesai! 🎉'),
-        content: Text(
-            'Luar biasa! Tim ${widget.gangName} berhasil menyelesaikan sesi fokus.\n\n+$rewardXp XP untukmu.'
-                '${widget.isOneTime ? '\n\nGang ini telah selesai dan dibubarkan.' : ''}'),
-        actions: [
-          TextButton(
-            onPressed: () {
-              _sfxPlayer.stop();
-              Vibration.cancel();
-              Navigator.pop(context);
-              Navigator.pop(context);
-            },
-            child: const Text('Kembali'),
-          )
-        ],
-      ),
-    );
+    });
   }
 
-  Future<bool> _payXp(int amount, String featureName) async {
-    if (userXp < amount) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('XP tidak cukup! Butuh $amount XP untuk $featureName.'),
-            backgroundColor: Colors.red),
-      );
-      return false;
-    }
-
-    final success = await StorageService.deductXp(amount);
-    if (success) {
-      _loadUser();
-      MusicService.instance.userXp = await StorageService.loadXp();
-
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('-$amount XP. $featureName berhasil digunakan!'),
-            backgroundColor: AppTheme.darkTeal),
-      );
-    }
-    return success;
-  }
-
-  void _toggleFreeze() async {
-    if (!isRunning) return;
-
+  // ================= FREEZE =================
+  Future<void> _toggleFreeze() async {
+    if (!isRunning || isFailed) return;
     if (!isFrozen) {
       bool success = await _payXp(costFreeze, 'Freeze Time (20s)');
       if (success) {
+        final freezeEnd = DateTime.now().add(const Duration(seconds: 20));
+        await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .update({'freezeEndTime': Timestamp.fromDate(freezeEnd)});
         setState(() {
           isFrozen = true;
-          freezeRemainingSeconds = 20;
+          _freezeEndTime = freezeEnd;
         });
-        _startFreezeTimer();
+        _startFreezeTicker();
       }
     } else {
-      _stopFreezeTimer();
-      setState(() => isFrozen = false);
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({'freezeEndTime': null});
+      _stopFreezeTicker();
+      if (mounted) setState(() => isFrozen = false);
     }
   }
 
-  void _startFreezeTimer() {
-    _freezeTimer?.cancel();
-    _freezeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (freezeRemainingSeconds > 0) {
-        setState(() => freezeRemainingSeconds--);
+  void _startFreezeTicker() {
+    _freezeTicker?.cancel();
+    _freezeTicker = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_freezeEndTime == null) {
+        timer.cancel();
+        return;
+      }
+      final remaining = _freezeEndTime!.difference(DateTime.now()).inSeconds;
+      if (remaining > 0) {
+        if (mounted) setState(() => freezeRemainingSeconds = remaining);
       } else {
-        _stopFreezeTimer();
+        timer.cancel();
         if (mounted) {
           setState(() => isFrozen = false);
+          freezeRemainingSeconds = 0;
+        }
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-                content: Text('Waktu Freeze habis! Timer kembali berjalan.'),
-                backgroundColor: Colors.blue),
+              content: Text('Waktu Freeze habis! Timer kembali berjalan.'),
+              backgroundColor: Colors.blue,
+            ),
           );
         }
       }
     });
   }
 
-  void _stopFreezeTimer() {
-    _freezeTimer?.cancel();
+  void _stopFreezeTicker() {
+    _freezeTicker?.cancel();
     freezeRemainingSeconds = 0;
+    _freezeEndTime = null;
   }
 
-  void _addTime() async {
-    if (!isRunning) return;
-
+  Future<void> _addTime() async {
+    if (!isRunning || isFailed) return;
     bool success = await _payXp(costAddTime, 'Tambah Waktu (+5 Menit)');
     if (success) {
       final newRemaining = remainingSeconds + (5 * 60);
       final newEndTime = DateTime.now().add(Duration(seconds: newRemaining));
-
-      // Update timer di Firestore agar semua anggota nambah waktunya
+      _endTime = newEndTime;
       await FirebaseFirestore.instance
           .collection('gangs')
           .doc(widget.gangId)
-          .update({'timerEndTime': Timestamp.fromDate(newEndTime)});
-
+          .update({
+        'timerEndTime': Timestamp.fromDate(newEndTime),
+        'timerRemainingSeconds': newRemaining,
+      });
       setState(() {
         remainingSeconds = newRemaining;
         totalSeconds += 5 * 60;
@@ -414,7 +672,14 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     }
   }
 
-  void _openGangMusic() {
+  // ================= MUSIK GANG UI =================
+  Future<void> _openGangMusic() async {
+    if (isFailed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sesi sedang gagal. Ulangi sesi dulu untuk memutar musik.')),
+      );
+      return;
+    }
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.card,
@@ -461,8 +726,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                   ),
                   const SizedBox(height: 8),
                   Text('Musik akan didengar oleh semua anggota Gang.',
-                      style: TextStyle(
-                          color: AppTheme.txtGrey, fontSize: 13)),
+                      style: TextStyle(color: AppTheme.txtGrey, fontSize: 13)),
                   const SizedBox(height: 16),
                   Expanded(
                     child: ListView.builder(
@@ -472,7 +736,6 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                         final isCurrent =
                             MusicService.instance.currentIndex == index;
                         final isOwned = MusicService.instance.isTrackOwned(track.title);
-
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: Container(
@@ -494,11 +757,8 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                           subtitle: Text(track.artist,
                               style: TextStyle(
                                   color: AppTheme.txtGrey, fontSize: 12)),
-
-                          // LOGIKA IKON KUNCI (LOCK)
                           trailing: isCurrent
-                              ? Icon(Icons.graphic_eq,
-                              color: AppTheme.primary)
+                              ? Icon(Icons.graphic_eq, color: AppTheme.primary)
                               : (!isOwned
                               ? Row(
                               mainAxisSize: MainAxisSize.min,
@@ -514,7 +774,6 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                   fontWeight: FontWeight.bold))),
                           onTap: () async {
                             if (!isOwned) {
-                              // Beli lagu menggunakan XP
                               bool bought = await MusicService.instance.purchaseTrack(index);
                               if (!bought) {
                                 if (context.mounted) {
@@ -528,17 +787,15 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                               setModalState(() {});
                               setState(() {});
                             }
-
-                            if (isCurrent) {
-                              MusicService.instance.togglePlay(forcePlay: true);
-                              setModalState(() {});
-                              setState(() {});
-                              return;
-                            }
-
-                            // Jika sudah dimiliki, langsung putar
-                            MusicService.instance.selectTrack(index, forcePlay: true);
-                            MusicService.instance.playAudio(forcePlay: true);
+                            await FirebaseFirestore.instance
+                                .collection('gangs')
+                                .doc(widget.gangId)
+                                .update({
+                              'gangMusicTrackId': track.id,
+                              'gangMusicIsPlaying': true,
+                              'gangMusicStartedAt': FieldValue.serverTimestamp(),
+                            });
+                            await MusicService.instance.selectTrack(index, forcePlay: true);
                             setModalState(() {});
                             setState(() {});
                           },
@@ -546,6 +803,27 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                       },
                     ),
                   ),
+                  if (_gangMusicIsPlaying)
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () async {
+                          await FirebaseFirestore.instance
+                              .collection('gangs')
+                              .doc(widget.gangId)
+                              .update({
+                            'gangMusicIsPlaying': false,
+                            'gangMusicTrackId': null,
+                          });
+                          MusicService.instance.stop();
+                          setModalState(() {});
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.stop),
+                        label: const Text('Hentikan Musik Gang'),
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                      ),
+                    ),
                 ],
               ),
             );
@@ -555,24 +833,133 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     );
   }
 
-  void _sendSticker(String imagePath, String soundFile) async {
+  // ================= COMPLETE SESSION =================
+  Future<void> _completeGangSession() async {
+    if (!mounted) return;
+    setState(() {
+      isRunning = false;
+      remainingSeconds = 0;
+    });
+    MusicService.instance.stop();
+    _updateFocusingStatus(false);
+
     try {
-      await _sfxPlayer.stop();
-      await _sfxPlayer.setReleaseMode(ReleaseMode.release);
-      await _sfxPlayer.play(AssetSource('sounds/$soundFile'));
-    } catch (e) {
-      debugPrint("Gagal memutar suara SFX: $e");
+      await FirebaseFirestore.instance
+          .collection('gangs')
+          .doc(widget.gangId)
+          .update({
+        'sessionStatus': 'completed',
+        'timerEndTime': null,
+        'timerPaused': false,
+        'freezeEndTime': null,
+        'gangMusicIsPlaying': false,
+        'gangMusicTrackId': null,
+      });
+    } catch (e) {}
+
+    if (await Vibration.hasVibrator() ?? false) {
+      Vibration.vibrate(pattern: [1000, 500, 1000, 500, 1000]);
     }
 
-    setState(() => activeStickerImage = imagePath);
-    _stickerController.forward(from: 0);
+    try {
+      await _sfxPlayer.stop();
+      await _sfxPlayer.setReleaseMode(ReleaseMode.loop);
+      await _sfxPlayer.play(AssetSource('sounds/alarm.mp3'));
+    } catch (e) {
+      debugPrint("Gagal memutar alarm gang: $e");
+    }
+
+    int currentXp = await StorageService.loadXp();
+    await StorageService.saveXp(currentXp + rewardXp);
+
+    if (widget.isOneTime) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .delete();
+      } catch (e) {
+        debugPrint('Gagal menghapus gang one-time: $e');
+      }
+    } else {
+      try {
+        await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .update({'completed': FieldValue.increment(1)});
+        final doc = await FirebaseFirestore.instance
+            .collection('gangs')
+            .doc(widget.gangId)
+            .get();
+        final data = doc.data();
+        if (data != null) {
+          final completed = (data['completed'] as num?)?.toInt() ?? 0;
+          final target = (data['target'] as num?)?.toInt() ?? 10;
+          if (completed >= target && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('🎉 Target Gang tercapai!'),
+                backgroundColor: Colors.green,
+              ),
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('Gagal update progres gang: $e');
+      }
+    }
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: Text(widget.isOneTime ? 'Gang Selesai & Bubar! 🎉' : 'Gang Focus Selesai! 🎉'),
+        content: Text(
+            'Luar biasa! Tim ${widget.gangName} berhasil menyelesaikan sesi fokus.\n\n+$rewardXp XP untukmu.'
+                '${widget.isOneTime ? '\n\nGang ini telah selesai dan dibubarkan.' : ''}'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _stopAlarmAndVibration();
+              Navigator.pop(context);
+              Navigator.pop(context);
+            },
+            child: const Text('Kembali'),
+          )
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _payXp(int amount, String featureName) async {
+    if (userXp < amount) {
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('XP tidak cukup! Butuh $amount XP untuk $featureName.'),
+            backgroundColor: Colors.red),
+      );
+      return false;
+    }
+    final success = await StorageService.deductXp(amount);
+    if (success) {
+      _loadUser();
+      MusicService.instance.userXp = await StorageService.loadXp();
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('-$amount XP. $featureName berhasil digunakan!'),
+            backgroundColor: AppTheme.darkTeal),
+      );
+    }
+    return success;
   }
 
   String _formatTime(int seconds) {
     final h = (seconds ~/ 3600).toString().padLeft(2, '0');
     final m = ((seconds % 3600) ~/ 60).toString().padLeft(2, '0');
     final s = (seconds % 60).toString().padLeft(2, '0');
-
     if (seconds >= 3600) {
       return '$h:$m:$s';
     }
@@ -587,48 +974,45 @@ class _GangTimerScreenState extends State<GangTimerScreen>
         title: Text('Gang Timer: ${widget.gangName}'),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () {
-            if (isRunning) {
-              showDialog(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: const Text('Keluar?'),
-                  content: const Text(
-                      'Jika keluar saat timer berjalan, sesi akan hangus dan kamu tidak mendapat XP.'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Batal')),
-                    TextButton(
-                      onPressed: () {
-                        MusicService.instance.stop();
-                        _updateFocusingStatus(false);
-                        // Hapus timer agar anggota lain tahu kita batal
-                        FirebaseFirestore.instance.collection('gangs').doc(widget.gangId).update({'timerEndTime': null});
-                        Navigator.pop(context);
-                        Navigator.pop(context);
-                      },
-                      child: const Text('Keluar',
-                          style: TextStyle(color: Colors.red)),
-                    ),
-                  ],
-                ),
-              );
-            } else {
-              MusicService.instance.stop();
-              Navigator.pop(context);
-            }
+          onPressed: () async {
+            final confirm = await showDialog<bool>(
+              context: context,
+              builder: (_) => AlertDialog(
+                title: const Text('Keluar dari Timer?'),
+                content: const Text(
+                    'Jika Anda keluar, sesi akan dibatalkan untuk SEMUA anggota gang. Anda yakin?'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel')),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Iya', style: TextStyle(color: Colors.red)),
+                  ),
+                ],
+              ),
+            );
+            if (confirm != true) return;
+
+            // Bergetar & suara saat keluar timer
+            Vibration.hasVibrator().then((has) {
+              if (has == true) {
+                Vibration.vibrate(pattern: [500, 200, 500]);
+              }
+            });
+
+            await _markSessionFailed();
+            _stopAlarmAndVibration();
+
+            if (!mounted) return;
+            Navigator.pop(context);
           },
         ),
         actions: [
           IconButton(
             icon: Icon(
-                MusicService.instance.isPlaying
-                    ? Icons.music_note
-                    : Icons.music_off,
-                color: MusicService.instance.isPlaying
-                    ? AppTheme.primary
-                    : AppTheme.txt),
+                MusicService.instance.isPlaying ? Icons.music_note : Icons.music_off,
+                color: MusicService.instance.isPlaying ? AppTheme.primary : AppTheme.txt),
             onPressed: _openGangMusic,
             tooltip: 'Putar Musik Gang',
           ),
@@ -640,9 +1024,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                   const Icon(Icons.star, color: Colors.amber, size: 20),
                   const SizedBox(width: 4),
                   Text('$userXp XP',
-                      style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.txt)),
+                      style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.txt)),
                 ],
               ),
             ),
@@ -656,15 +1038,13 @@ class _GangTimerScreenState extends State<GangTimerScreen>
               children: [
                 SingleChildScrollView(
                   child: ConstrainedBox(
-                    constraints:
-                    BoxConstraints(minHeight: constraints.maxHeight),
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
                     child: IntrinsicHeight(
                       child: Column(
                         children: [
                           const SizedBox(height: 30),
                           Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                             decoration: BoxDecoration(
                                 color: AppTheme.accent.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(20)),
@@ -682,14 +1062,12 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                 width: 280,
                                 height: 280,
                                 child: CircularProgressIndicator(
-                                  value: remainingSeconds / totalSeconds,
+                                  value: isFailed ? 1.0 : (totalSeconds > 0 ? remainingSeconds / totalSeconds : 0),
                                   strokeWidth: 12,
                                   backgroundColor: AppTheme.border,
                                   color: isFailed
                                       ? Colors.red
-                                      : (isFrozen
-                                      ? Colors.blue
-                                      : AppTheme.primary),
+                                      : (isFrozen ? Colors.blue : AppTheme.primary),
                                 ),
                               ),
                               Column(
@@ -699,31 +1077,41 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                     child: FittedBox(
                                       fit: BoxFit.scaleDown,
                                       child: Text(
-                                        _formatTime(remainingSeconds),
+                                        isFailed ? _formatTime(totalSeconds) : _formatTime(remainingSeconds),
                                         style: TextStyle(
                                             fontSize: 60,
                                             fontWeight: FontWeight.bold,
-                                            color: AppTheme.txt),
+                                            color: isFailed ? Colors.red : AppTheme.txt),
                                       ),
                                     ),
                                   ),
                                   const SizedBox(height: 8),
-                                  Text(
-                                    isFailed
-                                        ? 'GAGAL'
-                                        : (isFrozen
-                                        ? 'FROZEN ❄️ ($freezeRemainingSeconds s)'
-                                        : (isRunning
-                                        ? 'FOCUSING...'
-                                        : 'SIAP')),
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 2,
-                                        color: isFailed
-                                            ? Colors.red
-                                            : (isFrozen
-                                            ? Colors.blue
-                                            : AppTheme.primary)),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: isFailed
+                                          ? Colors.red.withValues(alpha: 0.1)
+                                          : (isFrozen
+                                          ? Colors.blue.withValues(alpha: 0.1)
+                                          : (isRunning
+                                          ? AppTheme.primary.withValues(alpha: 0.1)
+                                          : AppTheme.card)),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      isFailed
+                                          ? 'GAGAL'
+                                          : (isFrozen
+                                          ? 'FROZEN ❄️ ($freezeRemainingSeconds s)'
+                                          : (isRunning ? 'FOCUSING...' : 'SIAP')),
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 2,
+                                          fontSize: 12,
+                                          color: isFailed
+                                              ? Colors.red
+                                              : (isFrozen ? Colors.blue : AppTheme.primary)),
+                                    ),
                                   ),
                                 ],
                               )
@@ -732,13 +1120,15 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                           const Spacer(),
                           if (isFailed)
                             Padding(
-                              padding:
-                              const EdgeInsets.symmetric(horizontal: 24),
+                              padding: const EdgeInsets.symmetric(horizontal: 24),
                               child: Column(
                                 children: [
-                                  const Text(
-                                      'Kamu keluar dari aplikasi! Sesi dibatalkan.',
-                                      style: TextStyle(
+                                  Text(
+                                      _sessionFailedBy != null && _sessionFailedBy != currentUser
+                                          ? '$_sessionFailedBy keluar dari aplikasi! Sesi dibatalkan.'
+                                          : 'Sesi dibatalkan!',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
                                           color: Colors.red,
                                           fontWeight: FontWeight.bold)),
                                   const SizedBox(height: 16),
@@ -747,10 +1137,8 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                     height: 56,
                                     child: ElevatedButton(
                                       onPressed: _toggleTimer,
-                                      style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.red),
-                                      child:
-                                      const Text('ULANGI SESI (RESET)'),
+                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                                      child: const Text('ULANGI SESI'),
                                     ),
                                   ),
                                 ],
@@ -764,8 +1152,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                   icon: Icons.ac_unit,
                                   label: isFrozen ? 'Unfreeze' : 'Freeze\n(20s)',
                                   color: isFrozen ? Colors.blue : AppTheme.card,
-                                  iconColor:
-                                  isFrozen ? Colors.white : Colors.blue,
+                                  iconColor: isFrozen ? Colors.white : Colors.blue,
                                   onTap: _toggleFreeze,
                                 ),
                                 const SizedBox(width: 24),
@@ -779,15 +1166,12 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                       shape: BoxShape.circle,
                                       boxShadow: [
                                         BoxShadow(
-                                            color: AppTheme.primary
-                                                .withValues(alpha: 0.4),
+                                            color: AppTheme.primary.withValues(alpha: 0.4),
                                             blurRadius: 15)
                                       ],
                                     ),
                                     child: Icon(
-                                        isRunning
-                                            ? Icons.pause
-                                            : Icons.play_arrow,
+                                        isRunning ? Icons.pause : Icons.play_arrow,
                                         size: 40,
                                         color: Colors.white),
                                   ),
@@ -803,19 +1187,14 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                               ],
                             ),
                           if (MusicService.instance.isPlaying ||
-                              MusicService.instance.currentPosition >
-                                  Duration.zero)
+                              MusicService.instance.currentPosition > Duration.zero)
                             Container(
-                              margin: const EdgeInsets.symmetric(
-                                  horizontal: 24, vertical: 16),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 12),
+                              margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                               decoration: BoxDecoration(
                                 color: AppTheme.primary.withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                    color: AppTheme.primary
-                                        .withValues(alpha: 0.3)),
+                                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
                               ),
                               child: Row(
                                 children: [
@@ -824,11 +1203,9 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                            MusicService.instance.current.title,
+                                        Text(MusicService.instance.current.title,
                                             style: TextStyle(
                                                 fontWeight: FontWeight.bold,
                                                 color: AppTheme.txt),
@@ -836,15 +1213,13 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                             overflow: TextOverflow.ellipsis),
                                         Text('Didengar oleh semua anggota',
                                             style: TextStyle(
-                                                fontSize: 10,
-                                                color: AppTheme.txtGrey)),
+                                                fontSize: 10, color: AppTheme.txtGrey)),
                                       ],
                                     ),
                                   ),
                                   IconButton(
-                                    onPressed: () {
-                                      MusicService.instance
-                                          .togglePlay(forcePlay: true);
+                                    onPressed: () async {
+                                      await MusicService.instance.togglePlay(forcePlay: true);
                                       setState(() {});
                                     },
                                     icon: Icon(
@@ -863,8 +1238,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                               padding: const EdgeInsets.symmetric(vertical: 16),
                               color: AppTheme.card,
                               child: Row(
-                                mainAxisAlignment:
-                                MainAxisAlignment.spaceEvenly,
+                                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                 children: stickerList.map((sticker) {
                                   return GestureDetector(
                                     onTap: () => _sendSticker(
@@ -876,18 +1250,15 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                           color: AppTheme.bg,
                                           shape: BoxShape.circle,
                                           border: Border.all(
-                                              color: AppTheme.border,
-                                              width: 1.5)),
+                                              color: AppTheme.border, width: 1.5)),
                                       child: ClipOval(
                                         child: Image.asset(
                                           sticker['image']!,
                                           fit: BoxFit.cover,
-                                          errorBuilder:
-                                              (context, error, stackTrace) {
+                                          errorBuilder: (context, error, stackTrace) {
                                             return const Center(
                                                 child: Icon(Icons.broken_image,
-                                                    size: 24,
-                                                    color: Colors.grey));
+                                                    size: 24, color: Colors.grey));
                                           },
                                         ),
                                       ),
@@ -912,19 +1283,15 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                         animation: _stickerController,
                         builder: (context, child) {
                           final value = _stickerController.value;
-
                           double scale = 1.0;
                           if (value < 0.2) {
                             scale = Curves.easeOutBack.transform(value / 0.2);
                           }
-
                           double translateY = -120 * value;
-
                           double opacity = 1.0;
                           if (value > 0.7) {
                             opacity = 1.0 - ((value - 0.7) / 0.3);
                           }
-
                           return Transform.translate(
                             offset: Offset(0, translateY),
                             child: Transform.scale(
@@ -937,8 +1304,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
                                     width: 150,
                                     height: 150,
                                     fit: BoxFit.contain,
-                                    errorBuilder:
-                                        (context, error, stackTrace) {
+                                    errorBuilder: (context, error, stackTrace) {
                                       return const Icon(Icons.image_not_supported,
                                           size: 100, color: Colors.grey);
                                     },
