@@ -37,6 +37,18 @@ class StorageService {
   static const String _keyGangTimerEnd = 'gang_timer_end';
   static const String _keyPomodoroTimerEnd = 'pomodoro_timer_end';
 
+  static const String _keyNotificationsEnabled = 'notifications_enabled';
+  static const String _keyFocusReminderEnabled = 'focus_reminder_enabled';
+  static const String _keyFocusReminderHour = 'focus_reminder_hour';
+  static const String _keyFocusReminderMinute = 'focus_reminder_minute';
+  static const String _keyStreakWarningEnabled = 'streak_warning_enabled';
+  static const String _keyStreakWarningHour = 'streak_warning_hour';
+  static const String _keyStreakWarningMinute = 'streak_warning_minute';
+  static const String _keyChallengeReminderEnabled = 'challenge_reminder_enabled';
+  static const String _keyChallengeReminderHour = 'challenge_reminder_hour';
+  static const String _keyChallengeReminderMinute = 'challenge_reminder_minute';
+  static const String _keyLastWeeklyResetDate = 'last_weekly_reset_date';
+
   static Future<void> fetchAndRestoreUserStatsFromFirestore() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -397,6 +409,14 @@ class StorageService {
         'email': cleanEmail,
         'blockedAt': FieldValue.serverTimestamp(),
       });
+
+      final usersQuery = await FirebaseFirestore.instance
+          .collection('users')
+          .where('email', isEqualTo: cleanEmail)
+          .get();
+      for (final doc in usersQuery.docs) {
+        await doc.reference.update({'isBlocked': true});
+      }
     } catch (_) {}
   }
 
@@ -412,6 +432,14 @@ class StorageService {
     try {
       final docId = cleanEmail.replaceAll('.', '_');
       await FirebaseFirestore.instance.collection('blocked_users').doc(docId).delete();
+
+      final usersQuery = await FirebaseFirestore.instance
+          .collection('users')
+          .where('email', isEqualTo: cleanEmail)
+          .get();
+      for (final doc in usersQuery.docs) {
+        await doc.reference.update({'isBlocked': false});
+      }
     } catch (_) {}
   }
 
@@ -1002,5 +1030,75 @@ class StorageService {
   static Future<void> clearPomodoroTimer() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyPomodoroTimerEnd);
+  }
+
+  static Future<void> saveNotificationsEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyNotificationsEnabled, enabled);
+  }
+
+  static Future<bool> loadNotificationsEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyNotificationsEnabled) ?? true;
+  }
+
+  static Future<void> saveFocusReminderSettings({required bool enabled, required int hour, required int minute}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyFocusReminderEnabled, enabled);
+    await prefs.setInt(_keyFocusReminderHour, hour);
+    await prefs.setInt(_keyFocusReminderMinute, minute);
+  }
+
+  static Future<Map<String, dynamic>> loadFocusReminderSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'enabled': prefs.getBool(_keyFocusReminderEnabled) ?? true,
+      'hour': prefs.getInt(_keyFocusReminderHour) ?? 8,
+      'minute': prefs.getInt(_keyFocusReminderMinute) ?? 0,
+    };
+  }
+
+  static Future<void> saveStreakWarningSettings({required bool enabled, required int hour, required int minute}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyStreakWarningEnabled, enabled);
+    await prefs.setInt(_keyStreakWarningHour, hour);
+    await prefs.setInt(_keyStreakWarningMinute, minute);
+  }
+
+  static Future<Map<String, dynamic>> loadStreakWarningSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'enabled': prefs.getBool(_keyStreakWarningEnabled) ?? true,
+      'hour': prefs.getInt(_keyStreakWarningHour) ?? 18,
+      'minute': prefs.getInt(_keyStreakWarningMinute) ?? 0,
+    };
+  }
+
+  static Future<void> saveChallengeReminderSettings({required bool enabled, required int hour, required int minute}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyChallengeReminderEnabled, enabled);
+    await prefs.setInt(_keyChallengeReminderHour, hour);
+    await prefs.setInt(_keyChallengeReminderMinute, minute);
+  }
+
+  static Future<Map<String, dynamic>> loadChallengeReminderSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'enabled': prefs.getBool(_keyChallengeReminderEnabled) ?? true,
+      'hour': prefs.getInt(_keyChallengeReminderHour) ?? 9,
+      'minute': prefs.getInt(_keyChallengeReminderMinute) ?? 0,
+    };
+  }
+
+  static Future<void> saveLastWeeklyResetDate(DateTime date) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyLastWeeklyResetDate, date.toIso8601String());
+  }
+
+  static Future<DateTime?> loadLastWeeklyResetDate() async {
+    final prefs = await SharedPreferences.getInstance();
+    final str = prefs.getString(_keyLastWeeklyResetDate);
+    if (str != null) return DateTime.tryParse(str);
+    return null;
   }
 }

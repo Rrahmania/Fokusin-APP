@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'theme/app_theme.dart';
 import 'services/timer_service.dart';
 import 'services/music_service.dart';
+import 'services/notification_service.dart';
 import 'screens/login_screen.dart';
 
 void main() async {
@@ -42,10 +43,11 @@ class _FokusinAppState extends State<FokusinApp> {
     AppTheme.themeNotifier.addListener(_refresh);
     AppTheme.colorNotifier.addListener(_refresh);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         TimerService.instance.init(); // <--- TAMBAHKAN INI
         MusicService.instance.init();
+        await NotificationService.instance.init();
       } catch (e) {
         debugPrint("Gagal inisialisasi service: $e");
       }

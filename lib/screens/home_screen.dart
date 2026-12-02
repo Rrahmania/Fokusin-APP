@@ -5,6 +5,7 @@ import '../services/challenge_service.dart';
 import '../widgets/music_card.dart';
 import '../widgets/bottom_nav.dart';
 import '../widgets/ai_recommendation.dart';
+import 'leaderboard_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -295,6 +296,39 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 12),
               const MusicCard(),
 
+              const SizedBox(height: 32),
+
+              Text("Leaderboard Komunitas", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+              const SizedBox(height: 12),
+              InkWell(
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LeaderboardScreen())),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppTheme.border, width: 1.5)),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: Colors.amber.withValues(alpha: 0.15), shape: BoxShape.circle),
+                        child: const Icon(Icons.leaderboard_rounded, color: Colors.amber),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Peringkat Global Pengguna', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.txt, fontSize: 14)),
+                            const SizedBox(height: 4),
+                            Text('Lihat posisi dan kompetisi XP/Fokus terbaik!', style: TextStyle(color: AppTheme.txtGrey, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right, color: AppTheme.txtGrey),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 32),
 
               Text("Tantangan", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),

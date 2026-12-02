@@ -28,6 +28,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   bool isAiTesting = false;
   String aiTestResult = '';
 
+  String userSearchQuery = '';
+  String userFilterStatus = 'all'; // 'all', 'active', 'blocked'
+
   @override
   void initState() {
     super.initState();
@@ -92,6 +95,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   }
 
   Future<void> _toggleBlockUser(String email, String name, bool isCurrentlyBlocked) async {
+    final action = isCurrentlyBlocked ? 'membuka blokir' : 'MEMBLOKIR';
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isCurrentlyBlocked ? 'Buka Blokir Pengguna?' : 'Blokir Pengguna?'),
+        content: Text('Apakah Anda yakin ingin $action pengguna "$name" ($email)?\n\n${isCurrentlyBlocked ? 'Pengguna akan dapat login kembali.' : 'Pengguna yang diblokir tidak akan bisa login ke aplikasi.'}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: isCurrentlyBlocked ? Colors.teal : Colors.orange),
+            child: Text(isCurrentlyBlocked ? 'Buka Blokir' : 'Blokir', style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
     if (isCurrentlyBlocked) {
       await StorageService.unblockUser(email);
     } else {
@@ -340,9 +362,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: Colors.blue.withValues(alpha: 0.08),
+                        color: Colors.blue.withOpacity(0.08),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+                        border: Border.all(color: Colors.blue.withOpacity(0.3)),
                       ),
                       child: const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -637,7 +659,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       child: Container(
                         width: 45,
                         height: 5,
-                        decoration: BoxDecoration(color: AppTheme.txtGrey.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10)),
+                        decoration: BoxDecoration(color: AppTheme.txtGrey.withOpacity(0.4), borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -645,7 +667,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       children: [
                         CircleAvatar(
                           radius: 24,
-                          backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
+                          backgroundColor: AppTheme.primary.withOpacity(0.15),
                           child: Icon(Icons.person, color: AppTheme.primary, size: 28),
                         ),
                         const SizedBox(width: 14),
@@ -660,7 +682,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(color: Colors.teal.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                          decoration: BoxDecoration(color: Colors.teal.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
                           child: const Text('DATABASE SYNCED ✅', style: TextStyle(color: Colors.teal, fontSize: 10, fontWeight: FontWeight.bold)),
                         ),
                       ],
@@ -902,7 +924,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       children: [
                         CircleAvatar(
                           radius: 20,
-                          backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
+                          backgroundColor: AppTheme.primary.withOpacity(0.15),
                           child: Icon(Icons.person, color: AppTheme.primary, size: 22),
                         ),
                         const SizedBox(width: 12),
@@ -1031,8 +1053,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             decoration: BoxDecoration(
-              color: Colors.amber.withValues(alpha: 0.15),
-              border: Border(bottom: BorderSide(color: Colors.amber.withValues(alpha: 0.4), width: 1.5)),
+              color: Colors.amber.withOpacity(0.15),
+              border: Border(bottom: BorderSide(color: Colors.amber.withOpacity(0.4), width: 1.5)),
             ),
             child: const Row(
               children: [
@@ -1184,17 +1206,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: isBlocked ? Colors.red.withValues(alpha: 0.05) : AppTheme.card,
+                color: isBlocked ? Colors.red.withOpacity(0.05) : AppTheme.card,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: isBlocked ? Colors.red.withValues(alpha: 0.5) : AppTheme.border, width: 1.5),
+                border: Border.all(color: isBlocked ? Colors.red.withOpacity(0.5) : AppTheme.border, width: 1.5),
               ),
               child: Row(
                 children: [
                   CircleAvatar(
                     radius: 18,
                     backgroundColor: isBlocked
-                        ? Colors.red.withValues(alpha: 0.2)
-                        : (isAdmin ? Colors.amber.withValues(alpha: 0.2) : AppTheme.primary.withValues(alpha: 0.15)),
+                        ? Colors.red.withOpacity(0.2)
+                        : (isAdmin ? Colors.amber.withOpacity(0.2) : AppTheme.primary.withOpacity(0.15)),
                     child: Icon(isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person), size: 20, color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary)),
                   ),
                   const SizedBox(width: 12),
@@ -1248,157 +1270,244 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   }
 
   Widget _buildUsersTab() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Kelola Pengguna (${usersList.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-              ElevatedButton.icon(
-                onPressed: _showAddUserDialog,
-                icon: const Icon(Icons.person_add, size: 18),
-                label: const Text('User Baru'),
-                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (usersList.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 40),
-              child: Center(child: Text('Belum ada pengguna terdaftar.', style: TextStyle(color: AppTheme.txtGrey))),
-            )
-          else
-            ...usersList.map((u) {
-              final name = u['name'] as String? ?? 'User';
-              final email = u['email'] as String? ?? '-';
-              final role = u['role'] as String? ?? 'user';
-              final isBlocked = u['isBlocked'] as bool? ?? false;
-              final isAdmin = role == 'admin' || email.toLowerCase().contains('admin');
-              final totalPomo = (u['totalPomodoro'] as num?)?.toInt() ?? 0;
-              final streak = (u['streak'] as num?)?.toInt() ?? 0;
-              final xp = (u['xp'] as num?)?.toInt() ?? 0;
+    try {
+      final filteredUsers = usersList.where((u) {
+        final name = u['name']?.toString().toLowerCase() ?? '';
+        final email = u['email']?.toString().toLowerCase() ?? '';
+        final isBlocked = u['isBlocked'] == true;
 
-              return Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: isBlocked ? Colors.red.withValues(alpha: 0.05) : AppTheme.card,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: isBlocked ? Colors.red.withValues(alpha: 0.6) : (isAdmin ? Colors.amber.withValues(alpha: 0.6) : AppTheme.border),
-                    width: 1.5,
+        if (userFilterStatus == 'active' && isBlocked) return false;
+        if (userFilterStatus == 'blocked' && !isBlocked) return false;
+
+        if (userSearchQuery.isNotEmpty) {
+          final query = userSearchQuery.toLowerCase().trim();
+          return name.contains(query) || email.contains(query);
+        }
+        return true;
+      }).toList();
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Kelola Pengguna (${usersList.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                ElevatedButton.icon(
+                  onPressed: _showAddUserDialog,
+                  icon: const Icon(Icons.person_add, size: 18),
+                  label: const Text('User Baru'),
+                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onChanged: (val) => setState(() => userSearchQuery = val),
+              decoration: InputDecoration(
+                hintText: 'Cari nama atau email pengguna...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: userSearchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () => setState(() => userSearchQuery = ''),
+                      )
+                    : null,
+                filled: true,
+                fillColor: AppTheme.card,
+                contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.border)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: Text('Semua (${usersList.length})'),
+                    selected: userFilterStatus == 'all',
+                    onSelected: (_) => setState(() => userFilterStatus = 'all'),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Aktif (${usersList.where((u) => u['isBlocked'] != true).length})'),
+                    selected: userFilterStatus == 'active',
+                    selectedColor: Colors.teal.withOpacity(0.2),
+                    onSelected: (_) => setState(() => userFilterStatus = 'active'),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Diblokir (${usersList.where((u) => u['isBlocked'] == true).length})'),
+                    selected: userFilterStatus == 'blocked',
+                    selectedColor: Colors.red.withOpacity(0.2),
+                    onSelected: (_) => setState(() => userFilterStatus = 'blocked'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (filteredUsers.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: Center(
+                  child: Column(
+                    children: [
+                      Icon(Icons.person_off_outlined, size: 48, color: AppTheme.txtGrey),
+                      const SizedBox(height: 12),
+                      Text('Tidak ada pengguna yang sesuai.', style: TextStyle(color: AppTheme.txtGrey, fontSize: 14)),
+                    ],
                   ),
                 ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: isBlocked
-                              ? Colors.red.withValues(alpha: 0.2)
-                              : (isAdmin ? Colors.amber.withValues(alpha: 0.2) : AppTheme.primary.withValues(alpha: 0.15)),
-                          child: Icon(
-                            isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person),
-                            color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary),
+              )
+            else
+              ...filteredUsers.map((u) {
+                final name = u['name']?.toString() ?? 'User';
+                final email = u['email']?.toString() ?? '-';
+                final role = u['role']?.toString() ?? 'user';
+                final isBlocked = u['isBlocked'] == true;
+                final isAdmin = role == 'admin' || email.toLowerCase().contains('admin');
+                final totalPomo = (u['totalPomodoro'] is num) ? (u['totalPomodoro'] as num).toInt() : (int.tryParse(u['totalPomodoro']?.toString() ?? '') ?? 0);
+                final streak = (u['streak'] is num) ? (u['streak'] as num).toInt() : (int.tryParse(u['streak']?.toString() ?? '') ?? 0);
+                final xp = (u['xp'] is num) ? (u['xp'] as num).toInt() : (int.tryParse(u['xp']?.toString() ?? '') ?? 0);
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: isBlocked ? Colors.red.withOpacity(0.05) : AppTheme.card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isBlocked ? Colors.red.withOpacity(0.6) : (isAdmin ? Colors.amber.withOpacity(0.6) : AppTheme.border),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: isBlocked
+                                ? Colors.red.withOpacity(0.2)
+                                : (isAdmin ? Colors.amber.withOpacity(0.2) : AppTheme.primary.withOpacity(0.15)),
+                            child: Icon(
+                              isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person),
+                              color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isBlocked ? Colors.red : AppTheme.txt),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        name,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isBlocked ? Colors.red : AppTheme.txt),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  if (isAdmin)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(color: Colors.amber[800], borderRadius: BorderRadius.circular(6)),
-                                      child: const Text('ADMIN', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                    )
-                                  else if (isBlocked)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(6)),
-                                      child: const Text('DIBLOKIR 🚫', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(email, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.analytics_outlined, color: Colors.teal),
-                          onPressed: () => _showUserStatsAndAiModal(context, u),
-                          tooltip: 'Statistik & Evaluasi AI User',
-                        ),
-                        if (!isAdmin) ...[
-                          TextButton(
-                            onPressed: () => _toggleBlockUser(email, name, isBlocked),
-                            child: Text(isBlocked ? 'Buka' : 'Blokir', style: TextStyle(fontSize: 12, color: isBlocked ? Colors.green : Colors.orange)),
+                                    const SizedBox(width: 8),
+                                    if (isAdmin)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(color: Colors.amber[800], borderRadius: BorderRadius.circular(6)),
+                                        child: const Text('ADMIN', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                      )
+                                    else if (isBlocked)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(6)),
+                                        child: const Text('DIBLOKIR 🚫', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(email, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
+                              ],
+                            ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                            onPressed: () => _deleteUser(email, name),
-                            tooltip: 'Hapus User',
+                            icon: const Icon(Icons.analytics_outlined, color: Colors.teal),
+                            onPressed: () => _showUserStatsAndAiModal(context, u),
+                            tooltip: 'Statistik & Evaluasi AI User',
                           ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.bg,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.timer_outlined, size: 14, color: Colors.teal),
-                              const SizedBox(width: 4),
-                              Text('$totalPomo Pomo', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              const Icon(Icons.local_fire_department, size: 14, color: Colors.orange),
-                              const SizedBox(width: 4),
-                              Text('$streak Hari', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              Icon(Icons.star, size: 14, color: Colors.amber[800]),
-                              const SizedBox(width: 4),
-                              Text('$xp XP', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                            ],
-                          ),
+                          if (!isAdmin) ...[
+                            TextButton(
+                              onPressed: () => _toggleBlockUser(email, name, isBlocked),
+                              child: Text(isBlocked ? 'Buka' : 'Blokir', style: TextStyle(fontSize: 12, color: isBlocked ? Colors.green : Colors.orange)),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                              onPressed: () => _deleteUser(email, name),
+                              tooltip: 'Hapus User',
+                            ),
+                          ],
                         ],
                       ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-        ],
-      ),
-    );
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.bg,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.timer_outlined, size: 14, color: Colors.teal),
+                                const SizedBox(width: 4),
+                                Text('$totalPomo Pomo', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                const Icon(Icons.local_fire_department, size: 14, color: Colors.orange),
+                                const SizedBox(width: 4),
+                                Text('$streak Hari', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                Icon(Icons.star, size: 14, color: Colors.amber[800]),
+                                const SizedBox(width: 4),
+                                Text('$xp XP', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      );
+    } catch (e, stack) {
+      debugPrint("Error in _buildUsersTab: $e\n$stack");
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline, color: Colors.red, size: 48),
+              const SizedBox(height: 12),
+              Text('Gagal memuat daftar pengguna: $e', style: const TextStyle(color: Colors.red), textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              ElevatedButton(onPressed: _loadAdminData, child: const Text('Coba Lagi')),
+            ],
+          ),
+        ),
+      );
+    }
   }
 
   Widget _buildSongsTab() {
@@ -1486,7 +1595,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                     border: Border.all(
                       color: isCurrentPlaying
                           ? AppTheme.primary
-                          : (isCustom ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border),
+                          : (isCustom ? AppTheme.primary.withOpacity(0.5) : AppTheme.border),
                       width: isCurrentPlaying ? 2 : 1.5,
                     ),
                   ),
@@ -1629,7 +1738,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: isSuccess ? Colors.green.withValues(alpha: 0.1) : Colors.red.withValues(alpha: 0.1),
+                      color: isSuccess ? Colors.green.withOpacity(0.1) : Colors.red.withOpacity(0.1),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
@@ -1726,7 +1835,7 @@ class _AdminStatCard extends StatelessWidget {
         children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
             child: Icon(icon, color: color, size: 22),
           ),
           const SizedBox(height: 12),

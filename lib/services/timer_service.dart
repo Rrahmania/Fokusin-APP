@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:screen_lock_detector/screen_lock_detector.dart';
 import 'storage_service.dart';
 import 'challenge_service.dart';
+import 'notification_service.dart';
 
 class TimerService extends ChangeNotifier with WidgetsBindingObserver {
   static final TimerService instance = TimerService._internal();
@@ -248,6 +249,12 @@ class TimerService extends ChangeNotifier with WidgetsBindingObserver {
 
     await StorageService.recordPomodoroCompleted();
     final result = await ChallengeService.evaluate();
+
+    await NotificationService.instance.showNotification(
+      id: 200,
+      title: 'Sesi Fokus Selesai! 🎉',
+      body: 'Kerja bagus! Sesi $selectedActivity telah selesai. XP bertambah!',
+    );
 
     final context = navigatorKey.currentContext;
     if (context == null) return;

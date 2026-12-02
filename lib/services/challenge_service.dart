@@ -1,4 +1,5 @@
 import 'storage_service.dart';
+import 'notification_service.dart';
 
 class ChallengeDefinition {
   final String id;
@@ -19,6 +20,8 @@ const List<ChallengeDefinition> challengeList = [
 
 class ChallengeService {
   static Future<ChallengeResult> evaluate() async {
+    await NotificationService.instance.checkAndResetWeeklyChallenges();
+
     final total = await StorageService.loadTotalPomodoro();
     final today = await StorageService.loadTodayPomodoro();
     final streak = await StorageService.loadStreak();

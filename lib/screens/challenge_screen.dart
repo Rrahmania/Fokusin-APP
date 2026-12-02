@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/challenge_service.dart';
+import '../services/notification_service.dart';
 
 class ChallengeScreen extends StatefulWidget {
   const ChallengeScreen({super.key});
@@ -13,6 +14,7 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
   int userXp = 0;
   List<String> completedIds = [];
   Map<String, Map<String, dynamic>> progressMap = {};
+  Duration timeUntilReset = Duration.zero;
   bool loading = true;
 
   @override
@@ -36,11 +38,13 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
     setState(() => loading = true);
     final result = await ChallengeService.evaluate();
     final progress = await ChallengeService.getProgressMap();
+    final resetTime = await NotificationService.instance.getTimeUntilNextWeeklyReset();
     if (!mounted) return;
     setState(() {
       userXp = result.totalXp;
       completedIds = result.completedIds;
       progressMap = progress;
+      timeUntilReset = resetTime;
       loading = false;
     });
   }
@@ -93,7 +97,41 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 20),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppTheme.lightTeal,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3), width: 1.5),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.published_with_changes, color: AppTheme.primary, size: 28),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Pembaruan Tantangan Mingguan',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.txt),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              timeUntilReset.inDays > 0
+                                  ? 'Tantangan di-reset dalam ${timeUntilReset.inDays} hari ${timeUntilReset.inHours % 24} jam'
+                                  : 'Tantangan di-reset dalam ${timeUntilReset.inHours} jam ${timeUntilReset.inMinutes % 60} menit',
+                              style: TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
                 Text('Available Challenges', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
                 const SizedBox(height: 16),
                 if (loading)

@@ -6,6 +6,8 @@ import '../widgets/framed_avatar.dart';
 import 'login_screen.dart';
 import 'shop_screen.dart';
 import 'statistics_screen.dart';
+import 'notification_settings_screen.dart';
+import 'leaderboard_screen.dart';
 
 class ProfilScreen extends StatefulWidget {
   const ProfilScreen({super.key});
@@ -21,7 +23,6 @@ class _ProfilScreenState extends State<ProfilScreen> {
   int streak = 0;
   int xp = 0;
   bool darkMode = false;
-  bool lockApp = false;
   String equippedFrameId = 'default';
   bool streakBroken = false;
   int lastStreakValue = 0;
@@ -59,7 +60,6 @@ class _ProfilScreenState extends State<ProfilScreen> {
       final total = await StorageService.loadTotalPomodoro();
       final s = await StorageService.loadStreak();
       final userXp = await StorageService.loadXp();
-      final lock = await StorageService.loadLockApp();
       final frame = await StorageService.loadEquippedFrame();
       final broken = await StorageService.isStreakBroken();
       final lastVal = await StorageService.loadLastStreakValue();
@@ -74,7 +74,6 @@ class _ProfilScreenState extends State<ProfilScreen> {
         pomodoros = total;
         streak = s;
         xp = userXp;
-        lockApp = lock;
         darkMode = AppTheme.isDarkMode;
         equippedFrameId = frame;
         streakBroken = broken;
@@ -93,11 +92,6 @@ class _ProfilScreenState extends State<ProfilScreen> {
     if (mounted) setState(() => darkMode = value);
   }
 
-  Future<void> _toggleLockApp(bool value) async {
-    setState(() => lockApp = value);
-    await StorageService.saveLockApp(value);
-  }
-
   Future<void> _openShop() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const ShopScreen()));
     _loadData();
@@ -105,6 +99,16 @@ class _ProfilScreenState extends State<ProfilScreen> {
 
   Future<void> _openStatistics() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const StatisticsScreen()));
+    _loadData();
+  }
+
+  Future<void> _openNotificationSettings() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationSettingsScreen()));
+    _loadData();
+  }
+
+  Future<void> _openLeaderboard() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const LeaderboardScreen()));
     _loadData();
   }
 
@@ -644,7 +648,8 @@ class _ProfilScreenState extends State<ProfilScreen> {
               Align(alignment: Alignment.centerLeft, child: Text('Settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt))),
               const SizedBox(height: 12),
               _SwitchTile(icon: darkMode ? Icons.dark_mode : Icons.light_mode, title: 'Dark Mode', value: darkMode, onChanged: _toggleDarkMode),
-              _SwitchTile(icon: Icons.lock_outline, title: 'Kunci Aplikasi', value: lockApp, onChanged: _toggleLockApp),
+              _TileButton(icon: Icons.notifications_active_outlined, title: 'Pengaturan Notifikasi', onTap: _openNotificationSettings),
+              _TileButton(icon: Icons.leaderboard_rounded, title: 'Leaderboard Komunitas', onTap: _openLeaderboard),
               _TileButton(icon: Icons.auto_awesome, title: 'Pengaturan Gemini AI', onTap: _showApiKeySettings),
               _TileButton(icon: Icons.bar_chart_rounded, title: 'Statistik', onTap: _openStatistics),
               _TileButton(icon: Icons.help_outline, title: 'Help & Support', onTap: _showHelp),

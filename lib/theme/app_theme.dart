@@ -55,7 +55,7 @@ class AppTheme {
   static Color get border => isDarkMode ? darkBorder : lightBorder;
 
   static Color get primaryTeal => primary;
-  static Color get lightTeal => isDarkMode ? primary.withValues(alpha: 0.2) : primary.withValues(alpha: 0.1);
+  static Color get lightTeal => isDarkMode ? primary.withOpacity(0.2) : primary.withOpacity(0.1);
   static Color get textGrey => txtGrey;
 
   static ThemeData get lightTheme => _buildTheme(false);
