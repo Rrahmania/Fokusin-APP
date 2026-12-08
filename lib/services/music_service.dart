@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:screen_lock_detector/screen_lock_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/music_model.dart';
 import 'storage_service.dart';
@@ -11,7 +12,6 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   static final MusicService instance = MusicService._internal();
   MusicService._internal();
 
-  // Nonaktifkan buffer delay di iOS agar langsung bunyi saat play
   final AudioPlayer _player = AudioPlayer(
     audioLoadConfiguration: const AudioLoadConfiguration(
       darwinLoadControl: DarwinLoadControl(
@@ -20,7 +20,7 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     ),
   );
 
-  List<MusicTrack> playlist = List.from(defaultPlaylist);
+  List<MusicTrack> playlist = [];
   List<String> ownedTracks = [];
   int currentIndex = 0;
   bool isPlaying = false;
@@ -37,12 +37,32 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration?>? _durSub;
 
-  // Cache AudioSource agar tidak reload setiap play
+  // ================= SCREEN LOCK DETECTION =================
+  StreamSubscription<ScreenStatus>? _screenLockSub;
+  bool _isScreenLocked = false;
+  Timer? _appPausedTimer;
+  bool _isHandlingExit = false;
+  bool _isAppInForeground = true;
+
   final Map<String, AudioSource> _sourceCache = {};
 
   MusicTrack get current => playlist.isNotEmpty && currentIndex < playlist.length
       ? playlist[currentIndex]
-      : defaultPlaylist.first;
+      : _emptyTrack;
+
+  static final MusicTrack _emptyTrack = MusicTrack(
+    id: '',
+    title: 'Belum ada lagu',
+    artist: 'Admin belum menambahkan lagu',
+    duration: '0:00',
+    durationSeconds: 0,
+    icon: Icons.music_off,
+    color: const Color(0xFF9E9E9E),
+    filePath: '',
+    price: 0,
+  );
+
+  bool get hasPlaylist => playlist.isNotEmpty;
 
   void init() {
     if (_isInitialized) return;
@@ -50,17 +70,52 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addObserver(this);
 
+    _initScreenLockDetector();
     _setupAudioListeners();
     _loadSaved();
   }
 
+  // ================= SCREEN LOCK DETECTOR =================
+  void _initScreenLockDetector() {
+    ScreenLockDetector.checkScreenStatus().then((status) {
+      _isScreenLocked = (status == ScreenStatus.locked);
+    });
+    _screenLockSub = ScreenLockDetector.statusStream.listen((status) {
+      _isScreenLocked = (status == ScreenStatus.locked);
+      debugPrint("Screen lock status: $_isScreenLocked");
+    });
+  }
+
+  // ================= LIFECYCLE =================
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      if (isPlaying) {
-        _player.pause();
-      }
+
+    if (state == AppLifecycleState.paused) {
+      _isAppInForeground = false;
+
+      if (!isPlaying) return;
+
+      _appPausedTimer?.cancel();
+      _appPausedTimer = Timer(const Duration(seconds: 2), () async {
+        if (!_isAppInForeground) {
+          if (_isScreenLocked) {
+            debugPrint("HP sleep: musik tetap berputar.");
+            return;
+          }
+          if (!_isHandlingExit) {
+            _isHandlingExit = true;
+            debugPrint("User keluar aplikasi: pause musik.");
+            await _player.pause();
+            isPlaying = false;
+            notifyListeners();
+          }
+        }
+      });
+    } else if (state == AppLifecycleState.resumed) {
+      _isAppInForeground = true;
+      _appPausedTimer?.cancel();
+      _isHandlingExit = false;
     }
   }
 
@@ -76,7 +131,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
           return 'https://drive.google.com/uc?export=download&id=${idMatch.group(1)}';
         }
       } else if (cleanUrl.contains('id=')) {
-        final idMatch = RegExp(r'[?&]id=([a-zA-Z0-9_-]+)').firstMatch(cleanUrl);
+        final idMatch =
+        RegExp(r'[?&]id=([a-zA-Z0-9_-]+)').firstMatch(cleanUrl);
         if (idMatch != null) {
           return 'https://drive.google.com/uc?export=download&id=${idMatch.group(1)}';
         }
@@ -86,7 +142,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     if (cleanUrl.contains('dropbox.com')) {
       if (cleanUrl.contains('dl=0')) {
         return cleanUrl.replaceAll('dl=0', 'raw=1');
-      } else if (!cleanUrl.contains('raw=1') && !cleanUrl.contains('dl=1')) {
+      } else if (!cleanUrl.contains('raw=1') &&
+          !cleanUrl.contains('dl=1')) {
         if (cleanUrl.contains('?')) {
           return '$cleanUrl&raw=1';
         } else {
@@ -109,7 +166,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   // ================= LISTENERS =================
   void _setupAudioListeners() {
     _stateSub = _player.playerStateStream.listen((state) {
-      isPlaying = state.playing && state.processingState != ProcessingState.completed;
+      isPlaying = state.playing &&
+          state.processingState != ProcessingState.completed;
       if (state.processingState == ProcessingState.completed) {
         isPlaying = false;
         notifyListeners();
@@ -127,7 +185,9 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     _durSub = _player.durationStream.listen((dur) {
       if (dur != null) {
         totalDuration = dur;
-        if (dur.inSeconds > 0 && playlist.isNotEmpty && currentIndex < playlist.length) {
+        if (dur.inSeconds > 0 &&
+            playlist.isNotEmpty &&
+            currentIndex < playlist.length) {
           final track = playlist[currentIndex];
           final mins = dur.inMinutes;
           final secs = dur.inSeconds % 60;
@@ -163,9 +223,7 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // ================= BUILD AUDIO SOURCE =================
-  /// Buat AudioSource dengan caching untuk URL, atau asset untuk lokal.
   Future<AudioSource> _buildSource(String path, String trackId) async {
-    // Cek cache dulu
     if (_sourceCache.containsKey(path)) {
       return _sourceCache[path]!;
     }
@@ -173,9 +231,9 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     AudioSource source;
 
     if (path.startsWith('http://') || path.startsWith('https://')) {
-      // Gunakan LockCachingAudioSource: download sambil putar, cache permanen
       final cacheDir = await _getCacheDir();
-      final fileName = 'track_${trackId.isNotEmpty ? trackId : path.hashCode}.mp3';
+      final fileName =
+          'track_${trackId.isNotEmpty ? trackId : path.hashCode}.mp3';
       final file = File('${cacheDir.path}/$fileName');
 
       source = LockCachingAudioSource(
@@ -184,7 +242,6 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
         tag: trackId,
       );
     } else {
-      // Asset lokal
       source = AudioSource.asset(path);
     }
 
@@ -196,7 +253,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> reloadPlaylist() async {
     List<MusicTrack> firestoreTracks = [];
     try {
-      final snapshot = await FirebaseFirestore.instance.collection('music_tracks').get();
+      final snapshot =
+      await FirebaseFirestore.instance.collection('music_tracks').get();
       firestoreTracks = snapshot.docs.map((doc) {
         return MusicTrack.fromFirestore(doc.data(), doc.id);
       }).toList();
@@ -205,8 +263,11 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final customTracks = await StorageService.loadCustomMusicTracks();
-    playlist = [...defaultPlaylist, ...firestoreTracks, ...customTracks];
+    playlist = [...firestoreTracks, ...customTracks];
     _sourceCache.clear();
+    if (currentIndex >= playlist.length) {
+      currentIndex = 0;
+    }
     notifyListeners();
   }
 
@@ -216,7 +277,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
 
     List<MusicTrack> firestoreTracks = [];
     try {
-      final snapshot = await FirebaseFirestore.instance.collection('music_tracks').get();
+      final snapshot =
+      await FirebaseFirestore.instance.collection('music_tracks').get();
       firestoreTracks = snapshot.docs.map((doc) {
         return MusicTrack.fromFirestore(doc.data(), doc.id);
       }).toList();
@@ -225,16 +287,22 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final customTracks = await StorageService.loadCustomMusicTracks();
-    playlist = [...defaultPlaylist, ...firestoreTracks, ...customTracks];
+    playlist = [...firestoreTracks, ...customTracks];
+
+    if (playlist.isEmpty) {
+      debugPrint("Playlist kosong: admin belum menambahkan lagu.");
+      notifyListeners();
+      return;
+    }
 
     final saved = await StorageService.loadSelectedMusic();
-    final idx = playlist.indexWhere((t) => t.title.toLowerCase() == saved.toLowerCase());
+    final idx = playlist.indexWhere(
+            (t) => t.title.toLowerCase() == saved.toLowerCase());
     if (idx >= 0) {
       currentIndex = idx;
     }
     notifyListeners();
 
-    // Preload lagu pertama di background agar siap saat play
     _prepareSource(currentIndex);
   }
 
@@ -271,9 +339,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Dipanggil saat masuk ke halaman Audio Player
   Future<void> preloadCurrent() async {
-    if (_isPrepared) return;
+    if (_isPrepared || playlist.isEmpty) return;
     await _prepareSource(currentIndex);
   }
 
@@ -282,7 +349,15 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     if (title.isEmpty) return false;
     final track = playlist.firstWhere(
           (t) => t.title.toLowerCase() == title.toLowerCase(),
-      orElse: () => MusicTrack(title: '', artist: '', duration: '', durationSeconds: 0, icon: Icons.music_note, color: Colors.teal, filePath: '', price: 0),
+      orElse: () => MusicTrack(
+          title: '',
+          artist: '',
+          duration: '',
+          durationSeconds: 0,
+          icon: Icons.music_note,
+          color: Colors.teal,
+          filePath: '',
+          price: 0),
     );
     if (track.price <= 0) return true;
     return ownedTracks.any((t) => t.toLowerCase() == title.toLowerCase());
@@ -312,6 +387,10 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
 
   // ================= PLAYBACK CONTROL =================
   Future<void> playAudio({bool forcePlay = false}) async {
+    if (playlist.isEmpty) {
+      debugPrint("Tidak bisa play: playlist kosong.");
+      return;
+    }
     if (!forcePlay && current.price > 0 && !isTrackOwned(current.title)) {
       debugPrint("Track terkunci: ${current.title} (${current.price} XP)");
       return;
@@ -322,13 +401,11 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
         await _prepareSource(currentIndex);
       }
 
-      // Jika sudah selesai, seek ke awal
       if (totalDuration.inSeconds > 0 && currentPosition >= totalDuration) {
         await _player.seek(Duration.zero);
       }
 
-      // Langsung play — source sudah siap
-      _player.play(); // tidak di-await agar UI langsung respon
+      _player.play();
       isPlaying = true;
       notifyListeners();
       StorageService.saveSelectedMusic(current.title);
@@ -340,6 +417,10 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> togglePlay({bool forcePlay = false}) async {
+    if (playlist.isEmpty) {
+      debugPrint("Tidak bisa toggle: playlist kosong.");
+      return;
+    }
     if (!forcePlay && current.price > 0 && !isTrackOwned(current.title)) {
       debugPrint("Track terkunci, tidak bisa toggle: ${current.title}");
       return;
@@ -406,6 +487,8 @@ class MusicService extends ChangeNotifier with WidgetsBindingObserver {
     _stateSub?.cancel();
     _posSub?.cancel();
     _durSub?.cancel();
+    _screenLockSub?.cancel();
+    _appPausedTimer?.cancel();
     _player.dispose();
     super.dispose();
   }

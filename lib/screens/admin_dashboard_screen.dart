@@ -17,7 +17,8 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> with SingleTickerProviderStateMixin {
+class _AdminDashboardScreenState extends State<AdminDashboardScreen>
+    with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   bool isLoading = true;
 
@@ -29,7 +30,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   String aiTestResult = '';
 
   String userSearchQuery = '';
-  String userFilterStatus = 'all'; // 'all', 'active', 'blocked'
+  String userFilterStatus = 'all';
 
   @override
   void initState() {
@@ -65,7 +66,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       if (!mounted) return;
       setState(() => isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal memuat data admin: $e'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text('Gagal memuat data admin: $e'),
+            backgroundColor: Colors.red),
       );
     }
   }
@@ -77,7 +80,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
         title: const Text('Keluar dari Portal Admin?'),
         content: const Text('Apakah Anda ingin keluar dari akun Super Admin?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -90,23 +95,32 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     if (confirm == true) {
       await StorageService.logout();
       if (!mounted) return;
-      Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (route) => false);
+      Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+              (route) => false);
     }
   }
 
-  Future<void> _toggleBlockUser(String email, String name, bool isCurrentlyBlocked) async {
+  Future<void> _toggleBlockUser(
+      String email, String name, bool isCurrentlyBlocked) async {
     final action = isCurrentlyBlocked ? 'membuka blokir' : 'MEMBLOKIR';
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(isCurrentlyBlocked ? 'Buka Blokir Pengguna?' : 'Blokir Pengguna?'),
-        content: Text('Apakah Anda yakin ingin $action pengguna "$name" ($email)?\n\n${isCurrentlyBlocked ? 'Pengguna akan dapat login kembali.' : 'Pengguna yang diblokir tidak akan bisa login ke aplikasi.'}'),
+        content: Text(
+            'Apakah Anda yakin ingin $action pengguna "$name" ($email)?\n\n${isCurrentlyBlocked ? 'Pengguna akan dapat login kembali.' : 'Pengguna yang diblokir tidak akan bisa login ke aplikasi.'}'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: isCurrentlyBlocked ? Colors.teal : Colors.orange),
-            child: Text(isCurrentlyBlocked ? 'Buka Blokir' : 'Blokir', style: const TextStyle(color: Colors.white)),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: isCurrentlyBlocked ? Colors.teal : Colors.orange),
+            child: Text(isCurrentlyBlocked ? 'Buka Blokir' : 'Blokir',
+                style: const TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -125,7 +139,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(isCurrentlyBlocked ? 'Pengguna $name berhasil dibuka blokirnya.' : 'Pengguna $name berhasil DIBLOKIR 🚫.'),
+        content: Text(isCurrentlyBlocked
+            ? 'Pengguna $name berhasil dibuka blokirnya.'
+            : 'Pengguna $name berhasil DIBLOKIR 🚫.'),
         backgroundColor: isCurrentlyBlocked ? Colors.teal : Colors.orange,
       ),
     );
@@ -136,13 +152,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Hapus & Blacklist Akun?'),
-        content: Text('Apakah Anda yakin ingin menghapus pengguna "$name" ($email)?\n\n⚠️ Pengguna ini TIDAK AKAN BISA MENDAFTAR KEMBALI menggunakan email ($email) ini.'),
+        content: Text(
+            'Apakah Anda yakin ingin menghapus pengguna "$name" ($email)?\n\n⚠️ Pengguna ini TIDAK AKAN BISA MENDAFTAR KEMBALI menggunakan email ($email) ini.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Hapus & Blacklist', style: TextStyle(color: Colors.white)),
+            child: const Text('Hapus & Blacklist',
+                style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -153,7 +173,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       await _loadAdminData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Pengguna $name ($email) berhasil dihapus & di-blacklist dari pendaftaran ulang.'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text(
+                'Pengguna $name ($email) berhasil dihapus & di-blacklist dari pendaftaran ulang.'),
+            backgroundColor: Colors.red),
       );
     }
   }
@@ -176,7 +199,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
 
     final durationCtrl = TextEditingController(text: '3:00');
     final secondsCtrl = TextEditingController(text: '180');
-    final pathCtrl = TextEditingController(text: 'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3');
+    final pathCtrl = TextEditingController(
+        text:
+        'https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3');
     final xpCtrl = TextEditingController(text: '0');
 
     bool isDetecting = false;
@@ -223,7 +248,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   }
                 });
 
-                if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+                if (cleanUrl.startsWith('http://') ||
+                    cleanUrl.startsWith('https://')) {
                   await tempPlayer.setSource(UrlSource(cleanUrl));
                 } else {
                   await tempPlayer.setSource(AssetSource(cleanUrl));
@@ -234,9 +260,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   detectedDuration = directDur;
                 }
 
-                if (detectedDuration == null || detectedDuration == Duration.zero) {
+                if (detectedDuration == null ||
+                    detectedDuration == Duration.zero) {
                   int elapsed = 0;
-                  while (elapsed < 3000 && (detectedDuration == null || detectedDuration == Duration.zero)) {
+                  while (elapsed < 3000 &&
+                      (detectedDuration == null ||
+                          detectedDuration == Duration.zero)) {
                     await Future.delayed(const Duration(milliseconds: 250));
                     elapsed += 250;
                   }
@@ -245,24 +274,30 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 await sub.cancel();
                 await tempPlayer.dispose();
 
-                if (detectedDuration != null && detectedDuration!.inSeconds > 0) {
+                if (detectedDuration != null &&
+                    detectedDuration!.inSeconds > 0) {
                   final totalSecs = detectedDuration!.inSeconds;
                   final mins = totalSecs ~/ 60;
                   final remSecs = totalSecs % 60;
-                  final durFormatted = '$mins:${remSecs.toString().padLeft(2, '0')}';
+                  final durFormatted =
+                      '$mins:${remSecs.toString().padLeft(2, '0')}';
 
                   secondsCtrl.text = totalSecs.toString();
                   durationCtrl.text = durFormatted;
 
                   setDialogState(() {
                     isDetecting = false;
-                    urlCheckStatus = '✅ Link Audio Valid! Durasi terdeteksi: $durFormatted ($totalSecs dtk)';
+                    urlCheckStatus =
+                    '✅ Link Audio Valid! Durasi terdeteksi: $durFormatted ($totalSecs dtk)';
                   });
                 } else {
                   bool isHttpOk = false;
-                  if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+                  if (cleanUrl.startsWith('http://') ||
+                      cleanUrl.startsWith('https://')) {
                     try {
-                      final res = await http.head(Uri.parse(cleanUrl)).timeout(const Duration(seconds: 4));
+                      final res = await http
+                          .head(Uri.parse(cleanUrl))
+                          .timeout(const Duration(seconds: 4));
                       if (res.statusCode >= 200 && res.statusCode < 400) {
                         isHttpOk = true;
                       }
@@ -272,9 +307,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   setDialogState(() {
                     isDetecting = false;
                     if (isHttpOk) {
-                      urlCheckStatus = '✅ Link Audio Aktif! Durasi diset ${durationCtrl.text} (bisa disesuaikan manual).';
+                      urlCheckStatus =
+                      '✅ Link Audio Aktif! Durasi diset ${durationCtrl.text} (bisa disesuaikan manual).';
                     } else {
-                      urlCheckStatus = '✅ Link Siap Disimpan! Durasi diset ${durationCtrl.text}.';
+                      urlCheckStatus =
+                      '✅ Link Siap Disimpan! Durasi diset ${durationCtrl.text}.';
                     }
                   });
                 }
@@ -284,9 +321,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 } catch (_) {}
 
                 bool isHttpOk = false;
-                if (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+                if (cleanUrl.startsWith('http://') ||
+                    cleanUrl.startsWith('https://')) {
                   try {
-                    final res = await http.head(Uri.parse(cleanUrl)).timeout(const Duration(seconds: 4));
+                    final res = await http
+                        .head(Uri.parse(cleanUrl))
+                        .timeout(const Duration(seconds: 4));
                     if (res.statusCode >= 200 && res.statusCode < 400) {
                       isHttpOk = true;
                     }
@@ -296,9 +336,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 setDialogState(() {
                   isDetecting = false;
                   if (isHttpOk) {
-                    urlCheckStatus = '✅ Link Audio Berhasil Diakses! Siap disimpan.';
+                    urlCheckStatus =
+                    '✅ Link Audio Berhasil Diakses! Siap disimpan.';
                   } else {
-                    urlCheckStatus = 'ℹ️ Link disiapkan. (Tips: Google Drive / Dropbox perlukan izin "Siapa saja yang memiliki link").';
+                    urlCheckStatus =
+                    'ℹ️ Link disiapkan. (Tips: Google Drive / Dropbox perlukan izin "Siapa saja yang memiliki link").';
                   }
                 });
               }
@@ -371,16 +413,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.info_outline, size: 16, color: Colors.blue),
+                              Icon(Icons.info_outline,
+                                  size: 16, color: Colors.blue),
                               SizedBox(width: 6),
-                              Text('Panduan Link Lagu Streaming:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.blue)),
+                              Text('Panduan Link Lagu Streaming:',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 11,
+                                      color: Colors.blue)),
                             ],
                           ),
                           SizedBox(height: 4),
-                          Text('• Direct MP3: https://domain.com/musik.mp3', style: TextStyle(fontSize: 10, color: Colors.black87)),
-                          Text('• Google Drive: https://drive.google.com/file/d/ID/view', style: TextStyle(fontSize: 10, color: Colors.black87)),
-                          Text('• Dropbox: https://www.dropbox.com/s/xyz/musik.mp3?dl=0', style: TextStyle(fontSize: 10, color: Colors.black87)),
-                          Text('⚠️ Pastikan akses file di Google Drive diset "Siapa saja yang memiliki link".', style: TextStyle(fontSize: 10, color: Colors.orange, fontWeight: FontWeight.w600)),
+                          Text(
+                              '• Direct MP3: https://domain.com/musik.mp3',
+                              style: TextStyle(
+                                  fontSize: 10, color: Colors.black87)),
+                          Text(
+                              '• Google Drive: https://drive.google.com/file/d/ID/view',
+                              style: TextStyle(
+                                  fontSize: 10, color: Colors.black87)),
+                          Text(
+                              '• Dropbox: https://www.dropbox.com/s/xyz/musik.mp3?dl=0',
+                              style: TextStyle(
+                                  fontSize: 10, color: Colors.black87)),
+                          Text(
+                              '⚠️ Pastikan akses file di Google Drive diset "Siapa saja yang memiliki link".',
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  color: Colors.orange,
+                                  fontWeight: FontWeight.w600)),
                         ],
                       ),
                     ),
@@ -400,13 +461,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       child: OutlinedButton.icon(
                         onPressed: isDetecting ? null : testAndDetectDuration,
                         icon: isDetecting
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child:
+                            CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.search, size: 16),
-                        label: const Text('Cek & Deteksi Durasi Otomatis', style: TextStyle(fontSize: 12)),
+                        label: const Text('Cek & Deteksi Durasi Otomatis',
+                            style: TextStyle(fontSize: 12)),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppTheme.primary,
-                          side: BorderSide(color: AppTheme.primary, width: 1.2),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          side: BorderSide(
+                              color: AppTheme.primary, width: 1.2),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
                     ),
@@ -418,7 +486,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                           fontSize: 11,
                           color: urlCheckStatus.startsWith('✅')
                               ? Colors.green
-                              : (urlCheckStatus.startsWith('❌') ? Colors.red : Colors.orange[800]),
+                              : (urlCheckStatus.startsWith('❌')
+                              ? Colors.red
+                              : Colors.orange[800]),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -435,7 +505,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                               labelText: 'Durasi (Detik)',
                               hintText: '180',
                             ),
-                            onChanged: (val) => setDialogState(() => updateDurationFromSeconds(val)),
+                            onChanged: (val) => setDialogState(
+                                    () => updateDurationFromSeconds(val)),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -465,10 +536,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 ),
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Batal')),
                 ElevatedButton(
                   onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                  style:
+                  ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
                   child: const Text('Simpan Lagu'),
                 ),
               ],
@@ -481,7 +555,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     if (result == true) {
       if (titleCtrl.text.trim().isEmpty) return;
 
-      final finalCategory = selectedCategory == 'Lainnya' && customCategoryCtrl.text.trim().isNotEmpty
+      final finalCategory = selectedCategory == 'Lainnya' &&
+          customCategoryCtrl.text.trim().isNotEmpty
           ? customCategoryCtrl.text.trim()
           : selectedCategory;
 
@@ -507,41 +582,93 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       );
 
       try {
-        await FirebaseFirestore.instance.collection('music_tracks').add(track.toFirestore());
+        await FirebaseFirestore.instance
+            .collection('music_tracks')
+            .add(track.toFirestore());
         await StorageService.saveCustomMusicTrack(track);
         await MusicService.instance.reloadPlaylist();
         await _loadAdminData();
 
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Lagu "${track.title}" ($finalCategory - $durStr) disimpan ke Firestore! 🎵'), backgroundColor: AppTheme.primary),
+          SnackBar(
+              content: Text(
+                  'Lagu "${track.title}" ($finalCategory - $durStr) disimpan ke Firestore! 🎵'),
+              backgroundColor: AppTheme.primary),
         );
       } catch (e) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal menambahkan lagu: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Gagal menambahkan lagu: $e'),
+              backgroundColor: Colors.red),
         );
       }
     }
   }
 
   Future<void> _deleteSong(MusicTrack song) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.red),
+            SizedBox(width: 8),
+            Text('Hapus Lagu?'),
+          ],
+        ),
+        content: Text(
+            'Apakah kamu yakin ingin menghapus lagu "${song.title}"?\n\n'
+                'Lagu ini akan dihapus permanen dari database & tidak bisa diputar lagi oleh semua pengguna.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
     try {
       if (song.id.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('music_tracks').doc(song.id).delete();
+        await FirebaseFirestore.instance
+            .collection('music_tracks')
+            .doc(song.id)
+            .delete();
+      } else {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('music_tracks')
+            .where('title', isEqualTo: song.title)
+            .where('filePath', isEqualTo: song.filePath)
+            .get();
+        for (final doc in snapshot.docs) {
+          await doc.reference.delete();
+        }
       }
+
       await StorageService.deleteCustomMusicTrack(song.title);
       await MusicService.instance.reloadPlaylist();
       await _loadAdminData();
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Lagu "${song.title}" berhasil dihapus dari database.'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text('Lagu "${song.title}" berhasil dihapus permanen.'),
+            backgroundColor: Colors.red),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal menghapus lagu: $e'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text('Gagal menghapus lagu: $e'),
+            backgroundColor: Colors.red),
       );
     }
   }
@@ -561,7 +688,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
 
       if (!mounted) return;
       setState(() {
-        aiTestResult = 'SUCCESS: ${rec.title} - ${rec.description} (${rec.tag})';
+        aiTestResult =
+        'SUCCESS: ${rec.title} - ${rec.description} (${rec.tag})';
         isAiTesting = false;
       });
     } catch (e) {
@@ -590,30 +718,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       await _loadAdminData();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pengguna baru berhasil ditambahkan!'), backgroundColor: Colors.teal),
+        const SnackBar(
+            content: Text('Pengguna baru berhasil ditambahkan!'),
+            backgroundColor: Colors.teal),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal menambah pengguna: $e'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text('Gagal menambah pengguna: $e'),
+            backgroundColor: Colors.red),
       );
     }
   }
 
-  void _showUserStatsAndAiModal(BuildContext context, Map<String, dynamic> u) {
+  void _showUserStatsAndAiModal(
+      BuildContext context, Map<String, dynamic> u) {
     final name = u['name'] as String? ?? 'User';
     final email = u['email'] as String? ?? '-';
     final totalPomo = (u['totalPomodoro'] as num?)?.toInt() ?? 0;
     final streak = (u['streak'] as num?)?.toInt() ?? 0;
     final xp = (u['xp'] as num?)?.toInt() ?? 0;
     final lastDate = u['lastDate'] as String? ?? '-';
-    final historyMap = u['history'] is Map ? Map<String, int>.from(u['history']) : <String, int>{};
+    final historyMap = u['history'] is Map
+        ? Map<String, int>.from(u['history'])
+        : <String, int>{};
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppTheme.card,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(25))),
       builder: (context) {
         bool isEvaluating = false;
         AiPerformanceReport? report;
@@ -659,7 +795,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       child: Container(
                         width: 45,
                         height: 5,
-                        decoration: BoxDecoration(color: AppTheme.txtGrey.withOpacity(0.4), borderRadius: BorderRadius.circular(10)),
+                        decoration: BoxDecoration(
+                            color: AppTheme.txtGrey.withOpacity(0.4),
+                            borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -667,43 +805,82 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       children: [
                         CircleAvatar(
                           radius: 24,
-                          backgroundColor: AppTheme.primary.withOpacity(0.15),
-                          child: Icon(Icons.person, color: AppTheme.primary, size: 28),
+                          backgroundColor:
+                          AppTheme.primary.withOpacity(0.15),
+                          child: Icon(Icons.person,
+                              color: AppTheme.primary, size: 28),
                         ),
                         const SizedBox(width: 14),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(name, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                              Text(email, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                              Text(name,
+                                  style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.txt)),
+                              Text(email,
+                                  style: TextStyle(
+                                      fontSize: 12, color: AppTheme.txtGrey)),
                             ],
                           ),
                         ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(color: Colors.teal.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
-                          child: const Text('DATABASE SYNCED ✅', style: TextStyle(color: Colors.teal, fontSize: 10, fontWeight: FontWeight.bold)),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                              color: Colors.teal.withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(8)),
+                          child: const Text('DATABASE SYNCED ✅',
+                              style: TextStyle(
+                                  color: Colors.teal,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold)),
                         ),
                       ],
                     ),
                     const SizedBox(height: 20),
 
-                    Text('Statistik Database Pengguna', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.txt)),
+                    Text('Statistik Database Pengguna',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            color: AppTheme.txt)),
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        Expanded(child: _AdminStatCard(title: 'Total Pomodoro', value: '$totalPomo', icon: Icons.timer, color: Colors.teal)),
+                        Expanded(
+                            child: _AdminStatCard(
+                                title: 'Total Pomodoro',
+                                value: '$totalPomo',
+                                icon: Icons.timer,
+                                color: Colors.teal)),
                         const SizedBox(width: 10),
-                        Expanded(child: _AdminStatCard(title: 'Streak Harian', value: '$streak Hari', icon: Icons.local_fire_department, color: Colors.orange)),
+                        Expanded(
+                            child: _AdminStatCard(
+                                title: 'Streak Harian',
+                                value: '$streak Hari',
+                                icon: Icons.local_fire_department,
+                                color: Colors.orange)),
                       ],
                     ),
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        Expanded(child: _AdminStatCard(title: 'Total XP', value: '$xp XP', icon: Icons.star, color: Colors.amber[800]!)),
+                        Expanded(
+                            child: _AdminStatCard(
+                                title: 'Total XP',
+                                value: '$xp XP',
+                                icon: Icons.star,
+                                color: Colors.amber[800]!)),
                         const SizedBox(width: 10),
-                        Expanded(child: _AdminStatCard(title: 'Tgl Aktif', value: lastDate.isEmpty ? '-' : lastDate, icon: Icons.calendar_today, color: Colors.blue)),
+                        Expanded(
+                            child: _AdminStatCard(
+                                title: 'Tgl Aktif',
+                                value: lastDate.isEmpty ? '-' : lastDate,
+                                icon: Icons.calendar_today,
+                                color: Colors.blue)),
                       ],
                     ),
 
@@ -714,10 +891,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       child: ElevatedButton.icon(
                         onPressed: isEvaluating ? null : runAiEvaluation,
                         icon: isEvaluating
-                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
                             : const Icon(Icons.auto_awesome),
-                        label: Text(isEvaluating ? 'Menganalisis Kinerja User...' : 'Jalankan Evaluasi AI ($name)'),
-                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                        label: Text(isEvaluating
+                            ? 'Menganalisis Kinerja User...'
+                            : 'Jalankan Evaluasi AI ($name)'),
+                        style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primary),
                       ),
                     ),
 
@@ -725,15 +909,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       const SizedBox(height: 20),
                       Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: AppTheme.primary, borderRadius: BorderRadius.circular(16)),
+                        decoration: BoxDecoration(
+                            color: AppTheme.primary,
+                            borderRadius: BorderRadius.circular(16)),
                         child: Row(
                           children: [
                             Container(
                               width: 50,
                               height: 50,
-                              decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
+                              decoration: const BoxDecoration(
+                                  color: Colors.white24,
+                                  shape: BoxShape.circle),
                               child: Center(
-                                child: Text(report!.grade, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.white)),
+                                child: Text(report!.grade,
+                                    style: const TextStyle(
+                                        fontSize: 26,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white)),
                               ),
                             ),
                             const SizedBox(width: 14),
@@ -741,8 +933,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Skor Evaluasi: ${report!.score}/100', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                                  Text(report!.summary, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                                  Text(
+                                      'Skor Evaluasi: ${report!.score}/100',
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 16)),
+                                  Text(report!.summary,
+                                      style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 11)),
                                 ],
                               ),
                             ),
@@ -750,14 +950,32 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                         ),
                       ),
                       const SizedBox(height: 14),
-                      Text('💪 Kelebihan:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.txt)),
-                      ...report!.strengths.map((s) => Text('• $s', style: TextStyle(fontSize: 12, color: AppTheme.txt))),
+                      Text('💪 Kelebihan:',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                              color: AppTheme.txt)),
+                      ...report!.strengths.map((s) => Text('• $s',
+                          style:
+                          TextStyle(fontSize: 12, color: AppTheme.txt))),
                       const SizedBox(height: 10),
-                      Text('🎯 Area Perbaikan:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.txt)),
-                      ...report!.improvements.map((imp) => Text('• $imp', style: TextStyle(fontSize: 12, color: AppTheme.txt))),
+                      Text('🎯 Area Perbaikan:',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                              color: AppTheme.txt)),
+                      ...report!.improvements.map((imp) => Text('• $imp',
+                          style:
+                          TextStyle(fontSize: 12, color: AppTheme.txt))),
                       const SizedBox(height: 10),
-                      Text('💡 Rekomendasi AI:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.primary)),
-                      Text(report!.advice, style: TextStyle(fontSize: 12, color: AppTheme.txt)),
+                      Text('💡 Rekomendasi AI:',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                              color: AppTheme.primary)),
+                      Text(report!.advice,
+                          style:
+                          TextStyle(fontSize: 12, color: AppTheme.txt)),
                     ],
 
                     const SizedBox(height: 24),
@@ -799,14 +1017,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       }
     }
 
-    final avgPomoPerUser = usersList.isNotEmpty ? (totalPomoSystem / usersList.length).toStringAsFixed(1) : '0';
+    final avgPomoPerUser = usersList.isNotEmpty
+        ? (totalPomoSystem / usersList.length).toStringAsFixed(1)
+        : '0';
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // BANNER DEDICATED UNTUK PANTAU STATISTIK
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(20),
@@ -821,24 +1040,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   children: [
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
-                      child: const Icon(Icons.bar_chart_rounded, color: Colors.white, size: 26),
+                      decoration: const BoxDecoration(
+                          color: Colors.white24, shape: BoxShape.circle),
+                      child: const Icon(Icons.bar_chart_rounded,
+                          color: Colors.white, size: 26),
                     ),
                     const SizedBox(width: 12),
-                    const Text('Pusat Pantauan Statistik User', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text('Pusat Pantauan Statistik User',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold)),
                   ],
                 ),
                 const SizedBox(height: 12),
                 const Text(
                   'Pantau produktivitas seluruh pengguna aplikasi Fokusin secara real-time. Data statistik tersimpan aman di database Firestore dan siap dievaluasi oleh Gemini AI.',
-                  style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                  style: TextStyle(
+                      color: Colors.white70, fontSize: 12, height: 1.4),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 20),
 
-          Text('Ringkasan Produktivitas Sistem', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          Text('Ringkasan Produktivitas Sistem',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.txt)),
           const SizedBox(height: 12),
 
           Row(
@@ -889,8 +1119,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Statistik Database Per User (${usersList.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-              Text('Sync Firestore ✅', style: TextStyle(fontSize: 11, color: Colors.teal, fontWeight: FontWeight.bold)),
+              Text('Statistik Database Per User (${usersList.length})',
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.txt)),
+              Text('Sync Firestore ✅',
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.teal,
+                      fontWeight: FontWeight.bold)),
             ],
           ),
           const SizedBox(height: 12),
@@ -898,7 +1136,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           if (usersList.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 40),
-              child: Center(child: Text('Belum ada data statistik pengguna di database.', style: TextStyle(color: AppTheme.txtGrey))),
+              child: Center(
+                  child: Text(
+                      'Belum ada data statistik pengguna di database.',
+                      style: TextStyle(color: AppTheme.txtGrey))),
             )
           else
             ...usersList.map((u) {
@@ -924,28 +1165,42 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       children: [
                         CircleAvatar(
                           radius: 20,
-                          backgroundColor: AppTheme.primary.withOpacity(0.15),
-                          child: Icon(Icons.person, color: AppTheme.primary, size: 22),
+                          backgroundColor:
+                          AppTheme.primary.withOpacity(0.15),
+                          child: Icon(Icons.person,
+                              color: AppTheme.primary, size: 22),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.txt)),
-                              Text(email, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                              Text(name,
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      color: AppTheme.txt)),
+                              Text(email,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppTheme.txtGrey)),
                             ],
                           ),
                         ),
                         ElevatedButton.icon(
                           onPressed: () => _showUserStatsAndAiModal(context, u),
                           icon: const Icon(Icons.auto_awesome, size: 14),
-                          label: const Text('Evaluasi AI', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          label: const Text('Evaluasi AI',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold)),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.primary,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
                             minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            tapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
                           ),
                         ),
                       ],
@@ -962,33 +1217,64 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                         children: [
                           Column(
                             children: [
-                              Text('$totalPomo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.primary)),
+                              Text('$totalPomo',
+                                  style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.primary)),
                               const SizedBox(height: 2),
-                              Text('Total Pomo', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                              Text('Total Pomo',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: AppTheme.txtGrey)),
                             ],
                           ),
-                          Container(width: 1, height: 24, color: AppTheme.border),
+                          Container(
+                              width: 1, height: 24, color: AppTheme.border),
                           Column(
                             children: [
-                              Text('$streak Hari', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.orange)),
+                              Text('$streak Hari',
+                                  style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.orange)),
                               const SizedBox(height: 2),
-                              Text('Streak', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                              Text('Streak',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: AppTheme.txtGrey)),
                             ],
                           ),
-                          Container(width: 1, height: 24, color: AppTheme.border),
+                          Container(
+                              width: 1, height: 24, color: AppTheme.border),
                           Column(
                             children: [
-                              Text('$xp', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.amber[800])),
+                              Text('$xp',
+                                  style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.amber[800])),
                               const SizedBox(height: 2),
-                              Text('Total XP', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                              Text('Total XP',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: AppTheme.txtGrey)),
                             ],
                           ),
-                          Container(width: 1, height: 24, color: AppTheme.border),
+                          Container(
+                              width: 1, height: 24, color: AppTheme.border),
                           Column(
                             children: [
-                              Text(lastDate.isEmpty ? '-' : lastDate, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                              Text(lastDate.isEmpty ? '-' : lastDate,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.txt)),
                               const SizedBox(height: 2),
-                              Text('Terakhir Aktif', style: TextStyle(fontSize: 10, color: AppTheme.txtGrey)),
+                              Text('Terakhir Aktif',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: AppTheme.txtGrey)),
                             ],
                           ),
                         ],
@@ -1012,7 +1298,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           children: [
             Icon(Icons.admin_panel_settings, color: Colors.amber, size: 28),
             SizedBox(width: 8),
-            Text('Portal Admin Fokusin', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text('Portal Admin Fokusin',
+                style: TextStyle(fontWeight: FontWeight.bold)),
           ],
         ),
         backgroundColor: AppTheme.bg,
@@ -1048,13 +1335,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           ? const Center(child: CircularProgressIndicator())
           : Column(
         children: [
-          // BANNER MODE ADMIN UNLIMITED
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            padding:
+            const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             decoration: BoxDecoration(
               color: Colors.amber.withOpacity(0.15),
-              border: Border(bottom: BorderSide(color: Colors.amber.withOpacity(0.4), width: 1.5)),
+              border: Border(
+                  bottom: BorderSide(
+                      color: Colors.amber.withOpacity(0.4), width: 1.5)),
             ),
             child: const Row(
               children: [
@@ -1064,15 +1353,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('AKUN SUPER ADMIN AKTIF 👑', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.amber)),
-                      Text('Akses Penuh Pantauan Aplikasi • Bebas Biaya XP (♾️ XP)', style: TextStyle(fontSize: 11, color: Colors.black87)),
+                      Text('AKUN SUPER ADMIN AKTIF 👑',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: Colors.amber)),
+                      Text(
+                          'Akses Penuh Pantauan Aplikasi • Bebas Biaya XP (♾️ XP)',
+                          style: TextStyle(
+                              fontSize: 11, color: Colors.black87)),
                     ],
                   ),
                 ),
               ],
             ),
           ),
-
           Expanded(
             child: TabBarView(
               controller: _tabController,
@@ -1091,7 +1386,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
   }
 
   Widget _buildHomeAdminTab() {
-    final blockedCount = usersList.where((u) => u['isBlocked'] == true).length;
+    final blockedCount =
+        usersList.where((u) => u['isBlocked'] == true).length;
     final allPlaylistCount = MusicService.instance.playlist.length;
 
     return SingleChildScrollView(
@@ -1113,29 +1409,52 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   children: [
                     Container(
                       padding: const EdgeInsets.all(8),
-                      decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
-                      child: const Icon(Icons.shield, color: Colors.white, size: 24),
+                      decoration: const BoxDecoration(
+                          color: Colors.white24, shape: BoxShape.circle),
+                      child: const Icon(Icons.shield,
+                          color: Colors.white, size: 24),
                     ),
                     const SizedBox(width: 12),
-                    const Text('Monitoring Pusat', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                    const Text('Monitoring Pusat',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold)),
                     const Spacer(),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(12)),
-                      child: const Text('SERVER ONLINE', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                          color: Colors.green,
+                          borderRadius: BorderRadius.circular(12)),
+                      child: const Text('SERVER ONLINE',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold)),
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
-                const Text('Dashboard Pantauan Admin', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+                const Text('Dashboard Pantauan Admin',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
-                const Text('Pantau aktivitas pengguna, status blokir, lagu soundscape, dan performa AI secara langsung.', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text(
+                    'Pantau aktivitas pengguna, status blokir, lagu soundscape, dan performa AI secara langsung.',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
               ],
             ),
           ),
           const SizedBox(height: 24),
 
-          Text('Pantauan Sistem', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          Text('Pantauan Sistem',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.txt)),
           const SizedBox(height: 12),
 
           Row(
@@ -1186,7 +1505,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Pengguna Terbaru', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+              Text('Pengguna Terbaru',
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.txt)),
               TextButton(
                 onPressed: () => _tabController.animateTo(1),
                 child: const Text('Lihat Semua'),
@@ -1200,7 +1523,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
             final email = u['email'] as String? ?? '-';
             final isBlocked = u['isBlocked'] as bool? ?? false;
             final role = u['role'] as String? ?? 'user';
-            final isAdmin = role == 'admin' || email.toLowerCase().contains('admin');
+            final isAdmin =
+                role == 'admin' || email.toLowerCase().contains('admin');
 
             return Container(
               margin: const EdgeInsets.only(bottom: 10),
@@ -1208,7 +1532,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
               decoration: BoxDecoration(
                 color: isBlocked ? Colors.red.withOpacity(0.05) : AppTheme.card,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: isBlocked ? Colors.red.withOpacity(0.5) : AppTheme.border, width: 1.5),
+                border: Border.all(
+                    color: isBlocked
+                        ? Colors.red.withOpacity(0.5)
+                        : AppTheme.border,
+                    width: 1.5),
               ),
               child: Row(
                 children: [
@@ -1216,23 +1544,44 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                     radius: 18,
                     backgroundColor: isBlocked
                         ? Colors.red.withOpacity(0.2)
-                        : (isAdmin ? Colors.amber.withOpacity(0.2) : AppTheme.primary.withOpacity(0.15)),
-                    child: Icon(isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person), size: 20, color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary)),
+                        : (isAdmin
+                        ? Colors.amber.withOpacity(0.2)
+                        : AppTheme.primary.withOpacity(0.15)),
+                    child: Icon(
+                        isBlocked
+                            ? Icons.block
+                            : (isAdmin
+                            ? Icons.admin_panel_settings
+                            : Icons.person),
+                        size: 20,
+                        color: isBlocked
+                            ? Colors.red
+                            : (isAdmin ? Colors.amber[800] : AppTheme.primary)),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: isBlocked ? Colors.red : AppTheme.txt)),
-                        Text(email, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                        Text(name,
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                                color:
+                                isBlocked ? Colors.red : AppTheme.txt)),
+                        Text(email,
+                            style: TextStyle(
+                                fontSize: 12, color: AppTheme.txtGrey)),
                       ],
                     ),
                   ),
                   if (!isAdmin)
                     TextButton(
                       onPressed: () => _toggleBlockUser(email, name, isBlocked),
-                      child: Text(isBlocked ? 'Buka' : 'Blokir', style: TextStyle(fontSize: 12, color: isBlocked ? Colors.green : Colors.orange)),
+                      child: Text(isBlocked ? 'Buka' : 'Blokir',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: isBlocked ? Colors.green : Colors.orange)),
                     ),
                 ],
               ),
@@ -1240,7 +1589,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
           }),
 
           const SizedBox(height: 24),
-          Text('Aksi Cepat Admin', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          Text('Aksi Cepat Admin',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.txt)),
           const SizedBox(height: 12),
 
           Row(
@@ -1250,7 +1603,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   onPressed: () => _tabController.animateTo(2),
                   icon: const Icon(Icons.music_note, size: 18),
                   label: const Text('Kelola & Tambah Lagu'),
-                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, minimumSize: const Size(0, 48)),
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      minimumSize: const Size(0, 48)),
                 ),
               ),
               const SizedBox(width: 12),
@@ -1259,7 +1614,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   onPressed: _showAddUserDialog,
                   icon: const Icon(Icons.person_add, size: 18),
                   label: const Text('Tambah User'),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 48)),
                 ),
               ),
             ],
@@ -1294,12 +1650,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Kelola Pengguna (${usersList.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+                Text('Kelola Pengguna (${usersList.length})',
+                    style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.txt)),
                 ElevatedButton.icon(
                   onPressed: _showAddUserDialog,
                   icon: const Icon(Icons.person_add, size: 18),
                   label: const Text('User Baru'),
-                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primary),
                 ),
               ],
             ),
@@ -1311,14 +1672,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: userSearchQuery.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () => setState(() => userSearchQuery = ''),
-                      )
+                  icon: const Icon(Icons.clear),
+                  onPressed: () => setState(() => userSearchQuery = ''),
+                )
                     : null,
                 filled: true,
                 fillColor: AppTheme.card,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.border)),
+                contentPadding:
+                const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppTheme.border)),
               ),
             ),
             const SizedBox(height: 12),
@@ -1333,17 +1697,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   ),
                   const SizedBox(width: 8),
                   ChoiceChip(
-                    label: Text('Aktif (${usersList.where((u) => u['isBlocked'] != true).length})'),
+                    label: Text(
+                        'Aktif (${usersList.where((u) => u['isBlocked'] != true).length})'),
                     selected: userFilterStatus == 'active',
                     selectedColor: Colors.teal.withOpacity(0.2),
-                    onSelected: (_) => setState(() => userFilterStatus = 'active'),
+                    onSelected: (_) =>
+                        setState(() => userFilterStatus = 'active'),
                   ),
                   const SizedBox(width: 8),
                   ChoiceChip(
-                    label: Text('Diblokir (${usersList.where((u) => u['isBlocked'] == true).length})'),
+                    label: Text(
+                        'Diblokir (${usersList.where((u) => u['isBlocked'] == true).length})'),
                     selected: userFilterStatus == 'blocked',
                     selectedColor: Colors.red.withOpacity(0.2),
-                    onSelected: (_) => setState(() => userFilterStatus = 'blocked'),
+                    onSelected: (_) =>
+                        setState(() => userFilterStatus = 'blocked'),
                   ),
                 ],
               ),
@@ -1355,9 +1723,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 child: Center(
                   child: Column(
                     children: [
-                      Icon(Icons.person_off_outlined, size: 48, color: AppTheme.txtGrey),
+                      Icon(Icons.person_off_outlined,
+                          size: 48, color: AppTheme.txtGrey),
                       const SizedBox(height: 12),
-                      Text('Tidak ada pengguna yang sesuai.', style: TextStyle(color: AppTheme.txtGrey, fontSize: 14)),
+                      Text('Tidak ada pengguna yang sesuai.',
+                          style: TextStyle(
+                              color: AppTheme.txtGrey, fontSize: 14)),
                     ],
                   ),
                 ),
@@ -1368,19 +1739,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                 final email = u['email']?.toString() ?? '-';
                 final role = u['role']?.toString() ?? 'user';
                 final isBlocked = u['isBlocked'] == true;
-                final isAdmin = role == 'admin' || email.toLowerCase().contains('admin');
-                final totalPomo = (u['totalPomodoro'] is num) ? (u['totalPomodoro'] as num).toInt() : (int.tryParse(u['totalPomodoro']?.toString() ?? '') ?? 0);
-                final streak = (u['streak'] is num) ? (u['streak'] as num).toInt() : (int.tryParse(u['streak']?.toString() ?? '') ?? 0);
-                final xp = (u['xp'] is num) ? (u['xp'] as num).toInt() : (int.tryParse(u['xp']?.toString() ?? '') ?? 0);
+                final isAdmin =
+                    role == 'admin' || email.toLowerCase().contains('admin');
+                final totalPomo = (u['totalPomodoro'] is num)
+                    ? (u['totalPomodoro'] as num).toInt()
+                    : (int.tryParse(u['totalPomodoro']?.toString() ?? '') ??
+                    0);
+                final streak = (u['streak'] is num)
+                    ? (u['streak'] as num).toInt()
+                    : (int.tryParse(u['streak']?.toString() ?? '') ?? 0);
+                final xp = (u['xp'] is num)
+                    ? (u['xp'] as num).toInt()
+                    : (int.tryParse(u['xp']?.toString() ?? '') ?? 0);
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: isBlocked ? Colors.red.withOpacity(0.05) : AppTheme.card,
+                    color: isBlocked
+                        ? Colors.red.withOpacity(0.05)
+                        : AppTheme.card,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: isBlocked ? Colors.red.withOpacity(0.6) : (isAdmin ? Colors.amber.withOpacity(0.6) : AppTheme.border),
+                      color: isBlocked
+                          ? Colors.red.withOpacity(0.6)
+                          : (isAdmin
+                          ? Colors.amber.withOpacity(0.6)
+                          : AppTheme.border),
                       width: 1.5,
                     ),
                   ),
@@ -1391,10 +1776,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                           CircleAvatar(
                             backgroundColor: isBlocked
                                 ? Colors.red.withOpacity(0.2)
-                                : (isAdmin ? Colors.amber.withOpacity(0.2) : AppTheme.primary.withOpacity(0.15)),
+                                : (isAdmin
+                                ? Colors.amber.withOpacity(0.2)
+                                : AppTheme.primary.withOpacity(0.15)),
                             child: Icon(
-                              isBlocked ? Icons.block : (isAdmin ? Icons.admin_panel_settings : Icons.person),
-                              color: isBlocked ? Colors.red : (isAdmin ? Colors.amber[800] : AppTheme.primary),
+                              isBlocked
+                                  ? Icons.block
+                                  : (isAdmin
+                                  ? Icons.admin_panel_settings
+                                  : Icons.person),
+                              color: isBlocked
+                                  ? Colors.red
+                                  : (isAdmin
+                                  ? Colors.amber[800]
+                                  : AppTheme.primary),
                             ),
                           ),
                           const SizedBox(width: 14),
@@ -1408,41 +1803,74 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                                       child: Text(
                                         name,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isBlocked ? Colors.red : AppTheme.txt),
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 16,
+                                            color: isBlocked
+                                                ? Colors.red
+                                                : AppTheme.txt),
                                       ),
                                     ),
                                     const SizedBox(width: 8),
                                     if (isAdmin)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(color: Colors.amber[800], borderRadius: BorderRadius.circular(6)),
-                                        child: const Text('ADMIN', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                            color: Colors.amber[800],
+                                            borderRadius:
+                                            BorderRadius.circular(6)),
+                                        child: const Text('ADMIN',
+                                            style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold)),
                                       )
                                     else if (isBlocked)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(6)),
-                                        child: const Text('DIBLOKIR 🚫', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                            color: Colors.red,
+                                            borderRadius:
+                                            BorderRadius.circular(6)),
+                                        child: const Text('DIBLOKIR 🚫',
+                                            style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold)),
                                       ),
                                   ],
                                 ),
                                 const SizedBox(height: 4),
-                                Text(email, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppTheme.txtGrey)),
+                                Text(email,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppTheme.txtGrey)),
                               ],
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.analytics_outlined, color: Colors.teal),
+                            icon: const Icon(Icons.analytics_outlined,
+                                color: Colors.teal),
                             onPressed: () => _showUserStatsAndAiModal(context, u),
                             tooltip: 'Statistik & Evaluasi AI User',
                           ),
                           if (!isAdmin) ...[
                             TextButton(
-                              onPressed: () => _toggleBlockUser(email, name, isBlocked),
-                              child: Text(isBlocked ? 'Buka' : 'Blokir', style: TextStyle(fontSize: 12, color: isBlocked ? Colors.green : Colors.orange)),
+                              onPressed: () =>
+                                  _toggleBlockUser(email, name, isBlocked),
+                              child: Text(isBlocked ? 'Buka' : 'Blokir',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: isBlocked
+                                          ? Colors.green
+                                          : Colors.orange)),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                              icon: const Icon(Icons.delete_outline,
+                                  color: Colors.red, size: 20),
                               onPressed: () => _deleteUser(email, name),
                               tooltip: 'Hapus User',
                             ),
@@ -1451,7 +1879,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       ),
                       const SizedBox(height: 10),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
                           color: AppTheme.bg,
                           borderRadius: BorderRadius.circular(10),
@@ -1461,23 +1890,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                           children: [
                             Row(
                               children: [
-                                const Icon(Icons.timer_outlined, size: 14, color: Colors.teal),
+                                const Icon(Icons.timer_outlined,
+                                    size: 14, color: Colors.teal),
                                 const SizedBox(width: 4),
-                                Text('$totalPomo Pomo', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                Text('$totalPomo Pomo',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold)),
                               ],
                             ),
                             Row(
                               children: [
-                                const Icon(Icons.local_fire_department, size: 14, color: Colors.orange),
+                                const Icon(Icons.local_fire_department,
+                                    size: 14, color: Colors.orange),
                                 const SizedBox(width: 4),
-                                Text('$streak Hari', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                Text('$streak Hari',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold)),
                               ],
                             ),
                             Row(
                               children: [
-                                Icon(Icons.star, size: 14, color: Colors.amber[800]),
+                                Icon(Icons.star,
+                                    size: 14, color: Colors.amber[800]),
                                 const SizedBox(width: 4),
-                                Text('$xp XP', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                Text('$xp XP',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold)),
                               ],
                             ),
                           ],
@@ -1500,9 +1941,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
             children: [
               const Icon(Icons.error_outline, color: Colors.red, size: 48),
               const SizedBox(height: 12),
-              Text('Gagal memuat daftar pengguna: $e', style: const TextStyle(color: Colors.red), textAlign: TextAlign.center),
+              Text('Gagal memuat daftar pengguna: $e',
+                  style: const TextStyle(color: Colors.red),
+                  textAlign: TextAlign.center),
               const SizedBox(height: 16),
-              ElevatedButton(onPressed: _loadAdminData, child: const Text('Coba Lagi')),
+              ElevatedButton(
+                  onPressed: _loadAdminData, child: const Text('Coba Lagi')),
             ],
           ),
         ),
@@ -1510,20 +1954,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
     }
   }
 
+  // ================= TAB KELOLA LAGU (HANYA LAGU ADMIN) =================
   Widget _buildSongsTab() {
     return ListenableBuilder(
       listenable: MusicService.instance,
       builder: (context, _) {
-        final allPlaylist = MusicService.instance.playlist.isEmpty
-            ? defaultPlaylist
-            : MusicService.instance.playlist;
+        // Hanya lagu dari Firestore (admin)
+        final allPlaylist = MusicService.instance.playlist;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // BANNER PENJELASAN KHUSUS KELOLA LAGU
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
@@ -1536,18 +1979,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   children: [
                     Row(
                       children: const [
-                        Icon(Icons.library_music_rounded, color: Colors.white, size: 28),
+                        Icon(Icons.library_music_rounded,
+                            color: Colors.white, size: 28),
                         SizedBox(width: 12),
                         Text(
                           'Manajemen & Tambah Lagu',
-                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Kelola semua lagu di aplikasi. Kamu bisa menambahkan lagu baru via link MP3 URL / File Path, menentukan harga XP, menguji putar lagu, dan menghapus lagu kustom.',
-                      style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
+                      'Kelola semua lagu di aplikasi. Kamu bisa menambahkan lagu baru via link MP3 URL / File Path, menentukan harga XP, menguji putar lagu, dan menghapus lagu kustom.\n\n'
+                          'ℹ️ Semua lagu di sini berasal dari database Firestore yang kamu tambahkan.',
+                      style: TextStyle(
+                          color: Colors.white70, fontSize: 12, height: 1.4),
                     ),
                     const SizedBox(height: 16),
                     SizedBox(
@@ -1556,12 +2005,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                       child: ElevatedButton.icon(
                         onPressed: _showAddSongDialog,
                         icon: const Icon(Icons.add, size: 20),
-                        label: const Text('TAMBAH LAGU BARU (URL / PATH)', style: TextStyle(fontWeight: FontWeight.bold)),
+                        label: const Text('TAMBAH LAGU BARU (URL / PATH)',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.white,
                           foregroundColor: AppTheme.primary,
                           elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
                         ),
                       ),
                     ),
@@ -1573,115 +2024,152 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Seluruh Pustaka Lagu (${allPlaylist.length})', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
-                  Text('${allPlaylist.where((s) => s.price > 0).length} Berbayar', style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+                  Text('Pustaka Lagu (${allPlaylist.length})',
+                      style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.txt)),
+                  Text('${allPlaylist.where((s) => s.price > 0).length} Berbayar',
+                      style: TextStyle(
+                          fontSize: 12, color: AppTheme.txtGrey)),
                 ],
               ),
               const SizedBox(height: 16),
 
-              ...allPlaylist.asMap().entries.map((entry) {
-                final index = entry.key;
-                final song = entry.value;
-                final isDefault = defaultPlaylist.any((d) => d.title.toLowerCase() == song.title.toLowerCase() && d.filePath == song.filePath);
-                final isCustom = !isDefault || song.id.isNotEmpty || song.filePath.startsWith('http');
-                final isCurrentPlaying = MusicService.instance.isPlaying && MusicService.instance.currentIndex == index;
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppTheme.card,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: isCurrentPlaying
-                          ? AppTheme.primary
-                          : (isCustom ? AppTheme.primary.withOpacity(0.5) : AppTheme.border),
-                      width: isCurrentPlaying ? 2 : 1.5,
+              if (allPlaylist.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 40),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        Icon(Icons.music_off_outlined,
+                            size: 48, color: AppTheme.txtGrey),
+                        const SizedBox(height: 12),
+                        Text('Belum ada lagu di database.',
+                            style: TextStyle(
+                                color: AppTheme.txtGrey, fontSize: 14)),
+                        const SizedBox(height: 4),
+                        Text('Tambahkan lagu baru via tombol di atas.',
+                            style: TextStyle(
+                                color: AppTheme.txtGrey, fontSize: 12)),
+                      ],
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      // Tombol Putar Uji Coba Admin
-                      IconButton(
-                        icon: Icon(
-                          isCurrentPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                          color: AppTheme.primary,
-                          size: 34,
-                        ),
-                        onPressed: () {
-                          if (isCurrentPlaying) {
-                            MusicService.instance.togglePlay(forcePlay: true);
-                          } else {
-                            MusicService.instance.selectTrack(index, forcePlay: true);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Uji Coba Putar: "${song.title}" 🎵'),
-                                backgroundColor: AppTheme.primary,
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        },
-                        tooltip: isCurrentPlaying ? 'Jeda Lagu' : 'Uji Coba Putar Lagu',
+                )
+              else
+                ...allPlaylist.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final song = entry.value;
+                  final isCurrentPlaying = MusicService.instance.isPlaying &&
+                      MusicService.instance.currentIndex == index;
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppTheme.card,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: isCurrentPlaying
+                            ? AppTheme.primary
+                            : AppTheme.primary.withOpacity(0.5),
+                        width: isCurrentPlaying ? 2 : 1.5,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    song.title,
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.txt),
-                                  ),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            isCurrentPlaying
+                                ? Icons.pause_circle_filled
+                                : Icons.play_circle_fill,
+                            color: AppTheme.primary,
+                            size: 34,
+                          ),
+                          onPressed: () {
+                            if (isCurrentPlaying) {
+                              MusicService.instance.togglePlay(forcePlay: true);
+                            } else {
+                              MusicService.instance
+                                  .selectTrack(index, forcePlay: true);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                      'Uji Coba Putar: "${song.title}" 🎵'),
+                                  backgroundColor: AppTheme.primary,
+                                  duration: const Duration(seconds: 2),
                                 ),
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: isCustom ? AppTheme.primary : AppTheme.border,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    isCustom ? 'ADMIN ADDED' : 'DEFAULT',
-                                    style: TextStyle(
-                                      color: isCustom ? Colors.white : AppTheme.txt,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
+                              );
+                            }
+                          },
+                          tooltip: isCurrentPlaying
+                              ? 'Jeda Lagu'
+                              : 'Uji Coba Putar Lagu',
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      song.title,
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                          color: AppTheme.txt),
                                     ),
                                   ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primary,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'ADMIN ADDED',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${song.artist} • ${song.duration} • ${song.price == 0 ? "Gratis" : "${song.price} XP"}',
+                                style: TextStyle(
+                                    fontSize: 12, color: AppTheme.txtGrey),
+                              ),
+                              if (song.filePath.startsWith('http')) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  song.filePath,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 10, color: Colors.blue),
                                 ),
                               ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${song.artist} • ${song.duration} • ${song.price == 0 ? "Gratis" : "${song.price} XP"}',
-                              style: TextStyle(fontSize: 12, color: AppTheme.txtGrey),
-                            ),
-                            if (song.filePath.startsWith('http')) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                song.filePath,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 10, color: Colors.blue),
-                              ),
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                      if (isCustom)
                         IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.red),
                           onPressed: () => _deleteSong(song),
                           tooltip: 'Hapus Lagu dari Database',
                         ),
-                    ],
-                  ),
-                );
-              }),
+                      ],
+                    ),
+                  );
+                }),
             ],
           ),
         );
@@ -1696,7 +2184,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Diagnosis & Integrasi Gemini AI', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          Text('Diagnosis & Integrasi Gemini AI',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.txt)),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(20),
@@ -1710,14 +2202,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
               children: [
                 Row(
                   children: [
-                    Icon(Icons.auto_awesome, color: AppTheme.primary, size: 24),
+                    Icon(Icons.auto_awesome,
+                        color: AppTheme.primary, size: 24),
                     const SizedBox(width: 12),
-                    Text('Gemini API Integration', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.txt)),
+                    Text('Gemini API Integration',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: AppTheme.txt)),
                   ],
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  currentApiKey.isNotEmpty ? 'API Key tersimpan aktif.' : 'API Key tidak diset (Menggunakan Smart Heuristic Engine).',
+                  currentApiKey.isNotEmpty
+                      ? 'API Key tersimpan aktif.'
+                      : 'API Key tidak diset (Menggunakan Smart Heuristic Engine).',
                   style: TextStyle(fontSize: 13, color: AppTheme.txtGrey),
                 ),
                 const SizedBox(height: 16),
@@ -1726,10 +2225,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                   child: ElevatedButton.icon(
                     onPressed: isAiTesting ? null : _testGeminiAi,
                     icon: isAiTesting
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.bolt),
-                    label: Text(isAiTesting ? 'Menguji AI...' : 'Uji Respon AI Gemini Sekarang'),
-                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                    label: Text(isAiTesting
+                        ? 'Menguji AI...'
+                        : 'Uji Respon AI Gemini Sekarang'),
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary),
                   ),
                 ),
                 if (aiTestResult.isNotEmpty) ...[
@@ -1738,12 +2244,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Single
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: isSuccess ? Colors.green.withOpacity(0.1) : Colors.red.withOpacity(0.1),
+                      color: isSuccess
+                          ? Colors.green.withOpacity(0.1)
+                          : Colors.red.withOpacity(0.1),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
                       aiTestResult,
-                      style: TextStyle(fontSize: 12, color: isSuccess ? Colors.green[800] : Colors.red[800]),
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: isSuccess
+                              ? Colors.green[800]
+                              : Colors.red[800]),
                     ),
                   ),
                 ],
@@ -1781,7 +2293,8 @@ class _AddUserDialogState extends State<_AddUserDialog> {
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text.trim();
     if (name.isEmpty || email.isEmpty || pass.isEmpty) return;
-    Navigator.pop(context, {'name': name, 'email': email, 'password': pass});
+    Navigator.pop(
+        context, {'name': name, 'email': email, 'password': pass});
   }
 
   @override
@@ -1792,16 +2305,26 @@ class _AddUserDialogState extends State<_AddUserDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nama Lengkap')),
+            TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(labelText: 'Nama Lengkap')),
             const SizedBox(height: 10),
-            TextField(controller: _emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
+            TextField(
+                controller: _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Email')),
             const SizedBox(height: 10),
-            TextField(controller: _passCtrl, decoration: const InputDecoration(labelText: 'Password'), obscureText: true),
+            TextField(
+                controller: _passCtrl,
+                decoration: const InputDecoration(labelText: 'Password'),
+                obscureText: true),
           ],
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Batal')),
         ElevatedButton(onPressed: _submit, child: const Text('Simpan')),
       ],
     );
@@ -1835,13 +2358,20 @@ class _AdminStatCard extends StatelessWidget {
         children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(
+                color: color.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(10)),
             child: Icon(icon, color: color, size: 22),
           ),
           const SizedBox(height: 12),
-          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.txt)),
+          Text(value,
+              style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.txt)),
           const SizedBox(height: 4),
-          Text(title, style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
+          Text(title,
+              style: TextStyle(fontSize: 12, color: AppTheme.txtGrey)),
         ],
       ),
     );

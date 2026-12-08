@@ -396,7 +396,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
     }
   }
 
-  // ================= LIFECYCLE =================
+  // ================= LIFECYCLE (DIPERBAIKI: GETAR + ALARM KERAS SAAT KELUAR APP) =================
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -414,8 +414,35 @@ class _GangTimerScreenState extends State<GangTimerScreen>
         // Jika sudah resume, jangan batalkan
         if (!_isHandlingExit) {
           _isHandlingExit = true;
+
+          // ================= GETAR KERAS + ALARM SAAT KELUAR APP =================
+          // Getar panjang berulang (5x getar kuat)
+          Vibration.hasVibrator().then((has) {
+            if (has == true) {
+              Vibration.vibrate(
+                pattern: [2000, 1000, 2000, 1000, 2000, 1000, 2000, 1000, 2000],
+                intensities: [255, 0, 255, 0, 255, 0, 255, 0, 255],
+                repeat: 0,
+              );
+            }
+          });
+
+          // Alarm keras berulang (loop)
+          try {
+            await _sfxPlayer.stop();
+            await _sfxPlayer.setVolume(1.0); // Volume maksimal
+            await _sfxPlayer.setReleaseMode(ReleaseMode.loop);
+            await _sfxPlayer.play(AssetSource('sounds/alarm.mp3'));
+          } catch (e) {
+            debugPrint("Gagal memutar alarm keluar app: $e");
+          }
+          // ========================================================================
+
+          // Tandai sesi gagal di Firestore
           await _markSessionFailed();
-          _stopAlarmAndVibration();
+
+          // Jangan langsung stop alarm — biarkan berdering sampai user kembali
+          // Alarm akan berhenti saat resume (lihat state resumed)
         }
       });
     } else if (state == AppLifecycleState.resumed) {
@@ -994,7 +1021,7 @@ class _GangTimerScreenState extends State<GangTimerScreen>
             );
             if (confirm != true) return;
 
-            // Bergetar & suara saat keluar timer
+            // Bergetar & suara saat keluar timer manual
             Vibration.hasVibrator().then((has) {
               if (has == true) {
                 Vibration.vibrate(pattern: [500, 200, 500]);

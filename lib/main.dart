@@ -45,7 +45,7 @@ class _FokusinAppState extends State<FokusinApp> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        TimerService.instance.init(); // <--- TAMBAHKAN INI
+        TimerService.instance.init();
         MusicService.instance.init();
         await NotificationService.instance.init();
       } catch (e) {
