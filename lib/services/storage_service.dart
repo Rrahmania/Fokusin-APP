@@ -129,7 +129,13 @@ class StorageService {
     final registeredUsers = await getAllRegisteredUsers();
     final Map<String, Map<String, dynamic>> combinedUsersMap = {};
 
-    // 1. Add local registered users first
+    // 1. Ambil daftar terblokir sekaligus dari SharedPreferences untuk performa optimal
+    final prefs = await SharedPreferences.getInstance();
+    final blockedList = (prefs.getStringList(_keyBlockedUsers) ?? [])
+        .map((e) => e.toLowerCase())
+        .toSet();
+
+    // Add local registered users first
     for (final u in registeredUsers) {
       final email = (u['email'] as String? ?? '').toLowerCase();
       if (email.isNotEmpty) {
@@ -137,7 +143,7 @@ class StorageService {
           'email': email,
           'name': u['name'] ?? 'User',
           'role': u['role'] ?? 'user',
-          'isBlocked': u['isBlocked'] ?? false,
+          'isBlocked': blockedList.contains(email) || (u['isBlocked'] == true),
           'xp': 0,
           'streak': 0,
           'totalPomodoro': 0,
@@ -148,39 +154,40 @@ class StorageService {
       }
     }
 
-    // 2. Fetch from Firestore 'users' collection
+    // 2. Fetch from Firestore 'users' collection (dengan fallback ke doc.id jika field email tidak ada)
     try {
       final usersSnapshot = await FirebaseFirestore.instance.collection('users').get();
       for (final doc in usersSnapshot.docs) {
         final data = doc.data();
-        final email = (data['email'] as String? ?? '').toLowerCase();
-        if (email.isNotEmpty) {
-          final name = data['name'] ?? 'User';
-          final role = data['role'] ?? (email.contains('admin') ? 'admin' : 'user');
-          final isBlocked = await isUserBlocked(email);
-          final xp = (data['xp'] as num?)?.toInt() ?? 0;
-          final streak = (data['streak'] as num?)?.toInt() ?? 0;
+        final rawEmail = data['email']?.toString() ?? doc.id;
+        if (rawEmail.isEmpty) continue;
+        final email = rawEmail.contains('@') ? rawEmail.toLowerCase() : '$rawEmail@fokusin.app';
 
-          if (combinedUsersMap.containsKey(email)) {
-            combinedUsersMap[email]!['name'] = name;
-            combinedUsersMap[email]!['role'] = role;
-            combinedUsersMap[email]!['isBlocked'] = isBlocked;
-            if (xp > (combinedUsersMap[email]!['xp'] as int)) combinedUsersMap[email]!['xp'] = xp;
-            if (streak > (combinedUsersMap[email]!['streak'] as int)) combinedUsersMap[email]!['streak'] = streak;
-          } else {
-            combinedUsersMap[email] = {
-              'email': email,
-              'name': name,
-              'role': role,
-              'isBlocked': isBlocked,
-              'xp': xp,
-              'streak': streak,
-              'totalPomodoro': 0,
-              'todayPomodoro': 0,
-              'history': <String, int>{},
-              'lastDate': '',
-            };
-          }
+        final name = data['name']?.toString() ?? 'User';
+        final role = data['role']?.toString() ?? (email.contains('admin') ? 'admin' : 'user');
+        final isBlocked = blockedList.contains(email) || (data['isBlocked'] == true);
+        final xp = (data['xp'] as num?)?.toInt() ?? 0;
+        final streak = (data['streak'] as num?)?.toInt() ?? 0;
+
+        if (combinedUsersMap.containsKey(email)) {
+          combinedUsersMap[email]!['name'] = name;
+          combinedUsersMap[email]!['role'] = role;
+          combinedUsersMap[email]!['isBlocked'] = isBlocked;
+          if (xp > (combinedUsersMap[email]!['xp'] as int)) combinedUsersMap[email]!['xp'] = xp;
+          if (streak > (combinedUsersMap[email]!['streak'] as int)) combinedUsersMap[email]!['streak'] = streak;
+        } else {
+          combinedUsersMap[email] = {
+            'email': email,
+            'name': name,
+            'role': role,
+            'isBlocked': isBlocked,
+            'xp': xp,
+            'streak': streak,
+            'totalPomodoro': 0,
+            'todayPomodoro': 0,
+            'history': <String, int>{},
+            'lastDate': '',
+          };
         }
       }
     } catch (e) {
@@ -192,24 +199,29 @@ class StorageService {
       final statsSnapshot = await FirebaseFirestore.instance.collection('user_stats').get();
       for (final doc in statsSnapshot.docs) {
         final fsData = doc.data();
-        final email = (fsData['email'] as String? ?? '').toLowerCase();
-        if (email.isEmpty) continue;
+        final rawEmail = fsData['email']?.toString() ?? doc.id.replaceAll('_', '.');
+        if (rawEmail.isEmpty) continue;
+        final email = rawEmail.toLowerCase();
 
-        final name = fsData['name'] as String?;
+        final name = fsData['name']?.toString();
         final xp = (fsData['xp'] as num?)?.toInt() ?? 0;
         final streak = (fsData['streak'] as num?)?.toInt() ?? 0;
         final totalPomodoro = (fsData['totalPomodoro'] as num?)?.toInt() ?? 0;
         final todayPomodoro = (fsData['todayPomodoro'] as num?)?.toInt() ?? 0;
-        final lastDate = fsData['lastPomodoroDate'] as String? ?? '';
+        final lastDate = fsData['lastPomodoroDate']?.toString() ?? '';
 
         Map<String, int> historyMap = {};
         if (fsData['pomodoroHistory'] is Map) {
           (fsData['pomodoroHistory'] as Map).forEach((k, v) {
-            historyMap[k.toString()] = (v as num).toInt();
+            if (v is num) {
+              historyMap[k.toString()] = v.toInt();
+            } else if (v != null) {
+              historyMap[k.toString()] = int.tryParse(v.toString()) ?? 0;
+            }
           });
         }
 
-        final isBlocked = await isUserBlocked(email);
+        final isBlocked = blockedList.contains(email) || (fsData['isBlocked'] == true);
 
         if (combinedUsersMap.containsKey(email)) {
           final existing = combinedUsersMap[email]!;
