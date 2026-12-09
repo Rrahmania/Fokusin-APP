@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'theme/app_theme.dart';
 import 'services/timer_service.dart';
 import 'services/music_service.dart';
 import 'services/notification_service.dart';
+import 'services/storage_service.dart';
 import 'screens/login_screen.dart';
+import 'screens/admin_dashboard_screen.dart';
+import 'widgets/bottom_nav.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -75,7 +79,42 @@ class _FokusinAppState extends State<FokusinApp> {
       theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
       themeAnimationDuration: Duration.zero,
       themeAnimationCurve: Curves.linear,
-      home: const LoginScreen(),
+      home: const AuthWrapper(), // <-- UBAH BAGIAN INI
+    );
+  }
+}
+
+// ==========================================
+// TAMBAHAN BARU: Cek Session Login Otomatis
+// ==========================================
+class AuthWrapper extends StatelessWidget {
+  const AuthWrapper({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: StorageService.isAdmin(),
+      builder: (context, snapshot) {
+        // Kasih loading screen sebentar selagi ngecek database
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final user = FirebaseAuth.instance.currentUser;
+
+        // Kalau user udah login (session Firebase masih ada)
+        if (user != null) {
+          if (snapshot.data == true) {
+            return const AdminDashboardScreen(); // Lempar ke Admin
+          }
+          return const BottomNav(); // Lempar ke Home User
+        }
+
+        // Kalau belum login, baru tampilin Login Screen
+        return const LoginScreen();
+      },
     );
   }
 }
